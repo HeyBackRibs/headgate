@@ -1,0 +1,123 @@
+# HeadGate Gate Replay
+#
+# Model-free re-arm of the headgate/gate commit status after a push to an
+# open PR. Copies the last applied HeadGate verdict onto the new head as a
+# marked replay ([replay:<sha7>] prefix). Uses only gh + jq with the ambient
+# GitHub token: no model calls, no HeadGate runtime tooling, secret-free.
+
+name: HeadGate Reusable Gate Replay
+
+on:
+  workflow_call:
+
+jobs:
+  replay:
+    name: Replay
+    # Defense in depth: callers also guard drafts (REQ-031); this protects
+    # against hand-written consumer callers missing the guard ("Never replay
+    # onto a draft PR's head").
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Replay Gate Verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+
+          # 0. Fork guard (fail soft — see §2.5).
+          if [ "$HEAD_REPO" != "$REPO" ]; then
+            echo "::notice::HeadGate gate replay: PR head lives in fork $HEAD_REPO; the workflow token cannot write statuses. Re-arm via /headgate review or human approval."
+            exit 0
+          fi
+
+          # 1. REQ-023 — never overwrite an existing gate status on this head.
+          head_gate_count="$(gh api "repos/$REPO/commits/$HEAD_SHA/status" \
+            --jq '[.statuses[] | select(.context == "headgate/gate")] | length')"
+          if [ "$head_gate_count" != "0" ]; then
+            echo "::notice::HeadGate gate replay: $HEAD_SHA already carries headgate/gate; nothing to do."
+            exit 0
+          fi
+
+          # 2. REQ-021/022 — Source Review = latest headgate-code-reviewer[bot]
+          #    review (any state), max submitted_at; Source SHA = its commit_id.
+          reviews="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews" --slurp)"
+          source_sha="$(echo "$reviews" | jq -r '
+            flatten
+            | map(select(.user.login == "headgate-code-reviewer[bot]"))
+            | sort_by(.submitted_at)
+            | last
+            | .commit_id // empty
+          ')"
+          if [ -z "$source_sha" ]; then
+            echo "::notice::HeadGate gate replay: no HeadGate review on PR #$PR_NUMBER; nothing to replay."
+            exit 0
+          fi
+
+          # 3. REQ-024/025 — Source Status = latest headgate/gate on Source SHA.
+          src_status="$(gh api "repos/$REPO/commits/$source_sha/status" \
+            --jq '[.statuses[] | select(.context == "headgate/gate")] | first // empty')"
+          if [ -z "$src_status" ]; then
+            echo "::notice::HeadGate gate replay: no headgate/gate status on source $source_sha (repo may not be opted in); nothing to replay."
+            exit 0
+          fi
+          src_state="$(echo "$src_status" | jq -r '.state')"
+          src_desc="$(echo "$src_status" | jq -r '.description // ""')"
+          case "$src_state" in
+            success|failure) ;;
+            *)
+              echo "::notice::HeadGate gate replay: unexpected source state '$src_state'; nothing to replay."
+              exit 0
+              ;;
+          esac
+          case "$src_desc" in
+            "Human approved")
+              echo "::notice::HeadGate gate replay: source verdict is a human approval; humans re-approve per head (headgate-human-gate). Nothing to replay."
+              exit 0
+              ;;
+            "[replay:"*)
+              echo "::notice::HeadGate gate replay: source status is itself a replay; refusing to chain."
+              exit 0
+              ;;
+          esac
+
+          # 4. REQ-027 — a replayed success must never complete an unattended
+          #    merge of unreviewed commits.
+          auto_merge="$(gh pr view "$PR_NUMBER" --repo "$REPO" \
+            --json autoMergeRequest --jq '.autoMergeRequest')"
+          if [ "$auto_merge" != "null" ] && [ -n "$auto_merge" ] && [ "$src_state" = "success" ]; then
+            echo "::notice::HeadGate gate replay: native auto-merge is armed; refusing to replay a success verdict. Run /headgate review for a current-head review."
+            exit 0
+          fi
+
+          # 5. Best-effort TOCTOU shrink: re-check the head immediately before
+          #    writing. GitHub statuses have no conditional write, so a racing
+          #    writer (e.g. human-gate stamping "Human approved" mid-replay)
+          #    can still land between this read and the POST — the re-check
+          #    narrows that window from the whole ladder (~2-5s) to milliseconds.
+          #    Recovery if a race ever clobbers a fresh verdict: /headgate review.
+          head_gate_count="$(gh api "repos/$REPO/commits/$HEAD_SHA/status" \
+            --jq '[.statuses[] | select(.context == "headgate/gate")] | length')"
+          if [ "$head_gate_count" != "0" ]; then
+            echo "::notice::HeadGate gate replay: $HEAD_SHA gained a headgate/gate status while resolving; leaving it untouched."
+            exit 0
+          fi
+
+          # 6. REQ-026/029 — marked write; final API call of the job.
+          desc="[replay:${source_sha:0:7}] ${src_desc}"
+          if [ "${#desc}" -gt 140 ]; then
+            desc="${desc:0:137}..."
+          fi
+          jq -n --arg state "$src_state" --arg desc "$desc" \
+            '{state: $state, context: "headgate/gate", description: $desc}' \
+            | gh api --method POST "repos/$REPO/statuses/$HEAD_SHA" --input - --silent
+          echo "::notice::HeadGate gate replay: copied $src_state from $source_sha onto $HEAD_SHA."

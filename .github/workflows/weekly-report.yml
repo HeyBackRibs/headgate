@@ -1,0 +1,98 @@
+name: "HeadGate Weekly Report"
+
+# Deterministic usage + cross-tool comparison report (no model calls): HeadGate fleet review
+# stats, run outcomes, tier/cost from budget annotations, claude[bot] fleet equivalents, and the
+# verdict-agreement overlap. Posted as a labeled issue; mirrors to Slack when a webhook secret is
+# configured. Cross-repo reads use the HeadGate App installation token (headgate-auth).
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Window size in days"
+        required: false
+        default: "7"
+      org:
+        description: "GitHub organization or owner to report on (defaults to repository owner)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: HeadGate Auth
+        id: headgate-auth
+        uses: ./.github/actions/headgate-auth
+        with:
+          app_id: ${{ secrets.HEADGATE_APP_ID }}
+          app_private_key: ${{ secrets.HEADGATE_APP_PRIVATE_KEY }}
+          # Org-wide scope so the report's cross-repo reads (PR search, workflow runs, budget
+          # annotations) see the whole fleet, not just this repo. Without it the token is
+          # current-repo-scoped and every fleet metric reads zero.
+          owner: ${{ inputs.org || github.repository_owner }}
+
+      - name: Build Report
+        env:
+          GH_TOKEN: ${{ steps.headgate-auth.outputs.token }}
+          REPORT_DAYS: ${{ inputs.days || '7' }}
+          REPORT_ORG: ${{ inputs.org || github.repository_owner }}
+        run: node .github/headgate/scripts/weekly-report.js > weekly-report.md
+
+      - name: Publish Issue
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TITLE="HeadGate Weekly Report — $(date -u +%Y-%m-%d)"
+          gh label create weekly-report --repo "$GITHUB_REPOSITORY" --color 0E8A16 --force >/dev/null 2>&1 || true
+          # Idempotent per date: a rerun updates the existing issue instead of spamming new ones.
+          EXISTING=$(gh issue list --repo "$GITHUB_REPOSITORY" --label weekly-report --state open \
+            --search "\"$TITLE\" in:title" --json number,title \
+            --jq ".[] | select(.title == \"$TITLE\") | .number" | head -1)
+          if [ -n "$EXISTING" ]; then
+            gh issue edit "$EXISTING" --repo "$GITHUB_REPOSITORY" --body-file weekly-report.md >/dev/null
+            URL="https://github.com/$GITHUB_REPOSITORY/issues/$EXISTING"
+            echo "::notice::Updated existing weekly report issue #$EXISTING"
+          else
+            URL=$(gh issue create \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$TITLE" \
+              --label "weekly-report" \
+              --body-file weekly-report.md)
+          fi
+          echo "issue_url=$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Slack DM
+        env:
+          # Optional DM delivery via conversations.open -> chat.postMessage.
+          # Requires both SLACK_BOT_TOKEN secret and HEADGATE_REPORT_SLACK_USER variable.
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_USER_ID: ${{ vars.HEADGATE_REPORT_SLACK_USER }}
+          ISSUE_URL: ${{ steps.publish.outputs.issue_url }}
+        run: |
+          # secrets context is not allowed in step-level `if` — gate in shell instead.
+          if [ -z "$SLACK_BOT_TOKEN" ] || [ -z "$SLACK_USER_ID" ]; then
+            echo "::notice::SLACK_BOT_TOKEN or HEADGATE_REPORT_SLACK_USER not configured; skipping Slack DM"
+            exit 0
+          fi
+          DM_CHANNEL=$(jq -n --arg u "$SLACK_USER_ID" '{users: $u}' \
+            | curl --silent --show-error --fail -X POST \
+                -H "Authorization: Bearer $SLACK_BOT_TOKEN" -H 'Content-Type: application/json' \
+                -d @- https://slack.com/api/conversations.open \
+            | jq -r 'if .ok then .channel.id else error(.error) end')
+          # Light markdown -> Slack mrkdwn (headings/bold); tables stay plain but legible.
+          { echo "Full report: $ISSUE_URL"; echo; sed -E 's/^#+ +(.*)$/*\1*/; s/\*\*([^*]+)\*\*/*\1*/g' weekly-report.md; } > slack-report.txt
+          jq -Rn --arg channel "$DM_CHANNEL" --rawfile text slack-report.txt '{channel: $channel, text: $text, unfurl_links: false}' \
+            | curl --silent --show-error --fail -X POST \
+                -H "Authorization: Bearer $SLACK_BOT_TOKEN" -H 'Content-Type: application/json' \
+                -d @- https://slack.com/api/chat.postMessage \
+            | jq -e 'if .ok then "DM sent" else error(.error) end'

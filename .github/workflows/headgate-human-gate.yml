@@ -1,0 +1,84 @@
+# HeadGate Human Gate
+#
+# Local workflow that updates the headgate/gate commit status when a
+# human approves a PR. This unblocks R3 PRs (or any PR where HeadGate
+# did not auto-approve) so they become mergeable.
+
+name: HeadGate Gate
+
+on:
+  pull_request_review:
+    types: [submitted]
+
+jobs:
+  update-gate:
+    name: Gate
+    if: >
+      github.event.review.state == 'approved' &&
+      github.event.review.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+
+      - name: HeadGate Auth
+        id: headgate-auth
+        uses: ./.github/actions/headgate-auth
+        with:
+          app_id: ${{ secrets.HEADGATE_APP_ID }}
+          app_private_key: ${{ secrets.HEADGATE_APP_PRIVATE_KEY }}
+
+      - name: Set Gate
+        run: |
+          gh api "repos/${{ github.repository }}/statuses/${{ github.event.pull_request.head.sha }}" \
+            -f state=success \
+            -f context="headgate/gate" \
+            -f description="Human approved"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Clear Mirror
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+
+          repo="${{ github.repository }}"
+          pr_number="${{ github.event.pull_request.number }}"
+          head_sha="${{ github.event.pull_request.head.sha }}"
+
+          reviews=$(gh api --paginate "repos/$repo/pulls/$pr_number/reviews" --slurp)
+          stale_ids=$(echo "$reviews" | jq -r --arg head "$head_sha" '
+            flatten
+            | .[]
+            | select(.user.login == "github-actions[bot]")
+            | select(.state == "CHANGES_REQUESTED")
+            | select(.commit_id != $head)
+            | .id
+          ')
+
+          if [ -z "$stale_ids" ]; then
+            echo "::notice::No stale github-actions change-request reviews to dismiss"
+            exit 0
+          fi
+
+          for review_id in $stale_ids; do
+            if jq -n --arg message "Clearing stale HeadGate mirror after human approval." '{message: $message}' \
+              | gh api "repos/$repo/pulls/$pr_number/reviews/$review_id/dismissals" --method PUT --input - --silent; then
+              echo "::notice::Dismissed stale github-actions review $review_id with GITHUB_TOKEN"
+            else
+              echo "::warning::GITHUB_TOKEN could not dismiss stale review $review_id; retrying with HeadGate App token"
+              jq -n --arg message "Clearing stale HeadGate mirror after human approval." '{message: $message}' \
+                | GH_TOKEN="$APP_TOKEN" gh api "repos/$repo/pulls/$pr_number/reviews/$review_id/dismissals" --method PUT --input - --silent
+              echo "::notice::Dismissed stale github-actions review $review_id with HeadGate App token"
+            fi
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.headgate-auth.outputs.token }}
