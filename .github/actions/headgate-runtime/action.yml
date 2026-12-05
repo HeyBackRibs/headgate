@@ -1,0 +1,20 @@
+name: HeadGate Runtime
+description: Resolve the checked-out action path for the central HeadGate runtime
+
+outputs:
+  path:
+    description: Absolute path to the HeadGate repository checkout used by this action
+    value: ${{ steps.path.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve Path
+      id: path
+      shell: bash
+      run: |
+        set -euo pipefail
+        runtime_path="$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)"
+        test -f "$runtime_path/tools/headgatectl/Cargo.toml"
+        test -d "$runtime_path/.github/headgate"
+        echo "path=$runtime_path" >> "$GITHUB_OUTPUT"
