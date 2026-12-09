@@ -1,22 +1,24 @@
 pub mod budget;
-pub mod classify_harness;
+pub mod classify;
 pub mod cleanup_stale_reviews;
 pub mod cli;
 pub mod commands;
 pub mod evaluate_gate;
 pub mod finding_registry;
 pub mod github_output;
-pub mod ledger_text;
+pub mod ledger;
 pub mod ownership;
 pub mod parity;
 pub mod preflight;
 pub mod preflight_rules;
+pub mod prepare;
 pub mod prior_context;
 pub mod reconcile;
 pub mod repo_context;
+pub mod review_ops;
 pub mod runtime_deps;
+pub mod util;
 pub mod workflow;
-pub mod workflow_scripts;
 
 pub use cli::{Cli, Command};
 pub use commands::{run, run_command, CommandResult, HeadgatectlError};

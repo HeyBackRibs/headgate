@@ -2,14 +2,13 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
-#[command(name = "headgatectl")]
 #[command(
+    name = "headgatectl",
     about = "Deterministic policy, preflight, budget, and gate CLI for HeadGate code reviews"
 )]
 pub struct Cli {
     #[arg(long, global = true, value_name = "PATH")]
     pub github_output: Option<PathBuf>,
-
     #[command(subcommand)]
     pub command: Command,
 }
@@ -67,6 +66,48 @@ pub enum Command {
         #[arg(long, value_name = "DIR")]
         fixtures: PathBuf,
     },
+    GhGuard {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    SubmitReview {
+        #[arg(long)]
+        event: String,
+        #[arg(long, value_name = "PATH")]
+        body_file: Option<PathBuf>,
+        #[arg(long)]
+        body_base64: Option<String>,
+        #[arg(long, default_value_t = false)]
+        body_stdin: bool,
+        #[arg(long, default_value_t = false)]
+        empty_findings: bool,
+    },
+    SubmitPreflight,
+    EnsureReview {
+        #[arg(long, default_value_t = false)]
+        probe: bool,
+    },
+    Ledger,
+    RecoverReview,
+    RecordSecurityPass,
+    PrepareGitRefs,
+    TestWiring,
+    Review {
+        #[arg(long, default_value_t = false)]
+        sample: bool,
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+        #[arg(long, default_value = "")]
+        provider: String,
+        #[arg(long, default_value = "")]
+        model: String,
+        #[arg(long, default_value = "")]
+        risk_tier: String,
+        #[arg(long = "file", value_name = "PATH")]
+        files: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, Subcommand)]
@@ -87,6 +128,16 @@ impl Command {
             Self::Reconcile => "reconcile",
             Self::CheckRuntimeDeps { .. } => "check-runtime-deps",
             Self::Parity { .. } => "parity",
+            Self::GhGuard { .. } => "gh-guard",
+            Self::SubmitReview { .. } => "submit-review",
+            Self::SubmitPreflight => "submit-preflight",
+            Self::EnsureReview { .. } => "ensure-review",
+            Self::Ledger => "ledger",
+            Self::RecoverReview => "recover-review",
+            Self::RecordSecurityPass => "record-security-pass",
+            Self::PrepareGitRefs => "prepare-git-refs",
+            Self::TestWiring => "test-wiring",
+            Self::Review { .. } => "review",
         }
     }
 }

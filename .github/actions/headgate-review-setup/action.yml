@@ -1,38 +1,17 @@
 name: HeadGate Setup
 description: Shared setup for HeadGate review jobs
-
 inputs:
-  app_id:
-    description: HeadGate GitHub App ID
-    required: true
-  app_private_key:
-    description: HeadGate GitHub App private key
-    required: true
-  profile:
-    description: "Setup profile: basic, full, or security"
-    required: true
-  has_go:
-    description: Whether the PR has Go files
-    required: false
-    default: "false"
-  has_frontend:
-    description: Whether the PR has frontend files
-    required: false
-    default: "false"
-  has_payment_paths:
-    description: Whether the PR touches payment/billing/payout/transfer paths
-    required: false
-    default: "false"
-  has_security_files:
-    description: Whether the PR touches any security-sensitive files (security_files != '0')
-    required: false
-    default: "false"
-
+  app_id: { description: HeadGate GitHub App ID, required: true }
+  app_private_key: { description: HeadGate GitHub App private key, required: true }
+  profile: { description: "Setup profile: basic, full, or security", required: true }
+  has_go: { description: Whether the PR has Go files, required: false, default: "false" }
+  has_frontend: { description: Whether the PR has frontend files, required: false, default: "false" }
+  has_payment_paths: { description: Whether PR touches payment paths, required: false, default: "false" }
+  has_security_files: { description: Whether PR touches security files, required: false, default: "false" }
 outputs:
   token:
     description: GitHub App installation token
     value: ${{ steps.headgate-auth.outputs.token }}
-
 runs:
   using: composite
   steps:
@@ -43,199 +22,46 @@ runs:
         app_id: ${{ inputs.app_id }}
         app_private_key: ${{ inputs.app_private_key }}
 
-    - name: Install Context
+    - name: Install Context & Guard
       shell: bash
       env:
         PROFILE: ${{ inputs.profile }}
         HAS_GO: ${{ inputs.has_go }}
         HAS_FRONTEND: ${{ inputs.has_frontend }}
-        HAS_PAYMENT_PATHS: ${{ inputs.has_payment_paths }}
-        HAS_SECURITY_FILES: ${{ inputs.has_security_files }}
       run: |
         set -euo pipefail
-
-        HEADGATE_RUNTIME="$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)"
-        test -d "$HEADGATE_RUNTIME/.github/headgate/.claude/rules"
-
-        install_claude_md() {
-          if [ ! -f "CLAUDE.md" ]; then
-            cp "$HEADGATE_RUNTIME/.github/headgate/CLAUDE.md" CLAUDE.md 2>/dev/null || true
-          else
-            printf '\n---\n\n' >> CLAUDE.md
-            cat "$HEADGATE_RUNTIME/.github/headgate/CLAUDE.md" >> CLAUDE.md 2>/dev/null || true
-          fi
-        }
-
-        install_common_rules() {
-          mkdir -p .claude/rules
-          cp "$HEADGATE_RUNTIME/.github/headgate/.claude/rules/constitution.md" .claude/rules/
-          cp "$HEADGATE_RUNTIME/.github/headgate/.claude/rules/review-protocol.md" .claude/rules/
-          cp "$HEADGATE_RUNTIME/.github/headgate/.claude/rules/severity.md" .claude/rules/
-          cp "$HEADGATE_RUNTIME/.github/headgate/.claude/rules/voice-and-tone.md" .claude/rules/
-          cp "$HEADGATE_RUNTIME/.github/headgate/.claude/rules/budget-management.md" .claude/rules/
-          cp "$HEADGATE_RUNTIME/.github/headgate/.claude/rules/impact-chain.md" .claude/rules/
-        }
-
-        copy_kb_dir() {
-          local dir="$1"
-          if [ -d "$HEADGATE_RUNTIME/.github/headgate/knowledge-base/$dir" ]; then
-            mkdir -p .claude/knowledge-base
-            cp -r "$HEADGATE_RUNTIME/.github/headgate/knowledge-base/$dir" .claude/knowledge-base/
-          fi
-        }
-
-        copy_kb_file() {
-          local file="$1"
-          local src="$HEADGATE_RUNTIME/.github/headgate/knowledge-base/$file"
-          if [ -f "$src" ]; then
-            mkdir -p ".claude/knowledge-base/$(dirname "$file")"
-            cp "$src" ".claude/knowledge-base/$file"
-          fi
-        }
-
-        install_full_knowledge_base() {
-          # Always: general security (injection patterns) and the
-          # non-payment domain rules every reviewer benefits from.
-          copy_kb_file "security/injection-patterns.md"
-          copy_kb_file "domain/domain-business-rules.md"
-          copy_kb_file "domain/idempotency.md"
-          copy_kb_file "domain/reliability-patterns.md"
-
-          # Payment-specific knowledge: only load when the PR actually
-          # touches payment paths or the runtime promoted security_files
-          # via content preflight (HAS_PAYMENT_PATHS captures the former,
-          # HAS_SECURITY_FILES the latter).
-          if [ "$HAS_PAYMENT_PATHS" = "true" ] || [ "${HAS_SECURITY_FILES:-false}" = "true" ]; then
-            copy_kb_file "domain/payment-state-machines.md"
-            copy_kb_file "domain/financial-data.md"
-            copy_kb_file "security/payment-security.md"
-          fi
-
-          if [ "$HAS_GO" = "true" ]; then
-            cp "$HEADGATE_RUNTIME/.github/headgate/.claude/rules/go-review.md" .claude/rules/
-            copy_kb_dir go
-          fi
-
-          if [ "$HAS_FRONTEND" = "true" ]; then
-            cp "$HEADGATE_RUNTIME/.github/headgate/.claude/rules/frontend-review.md" .claude/rules/
-            # Frontend KB minus financial-ui (gated on payment touch).
-            for fe_file in accessibility.md design-system-guide.md react-patterns.md state-management.md; do
-              copy_kb_file "frontend/$fe_file"
-            done
-            if [ "$HAS_PAYMENT_PATHS" = "true" ]; then
-              copy_kb_file "frontend/financial-ui.md"
-            fi
-          fi
-        }
-
-        install_prompt_fragments() {
-          local workspace_prompts=".github/headgate/prompts"
-          mkdir -p "$workspace_prompts"
-          cp "$HEADGATE_RUNTIME/.github/headgate/prompts/"*.md "$workspace_prompts/"
-        }
-
+        RT="$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)"
+        mkdir -p .claude/rules .github/headgate/prompts .claude/knowledge-base
+        [ -f CLAUDE.md ] && printf '\n---\n\n' >> CLAUDE.md
+        cat "$RT/.github/headgate/CLAUDE.md" >> CLAUDE.md
+        for r in constitution review-protocol severity voice-and-tone budget-management impact-chain; do cp "$RT/.github/headgate/.claude/rules/$r.md" .claude/rules/; done
+        cp "$RT/.github/headgate/prompts/"*.md .github/headgate/prompts/
         case "$PROFILE" in
-          basic)
-            install_common_rules
-            install_claude_md
-            ;;
+          basic) ;;
           full)
-            install_common_rules
-            install_full_knowledge_base
-            install_claude_md
-            ;;
+            cp -r "$RT/.github/headgate/knowledge-base/security" "$RT/.github/headgate/knowledge-base/domain" .claude/knowledge-base/
+            if [ "$HAS_GO" = "true" ]; then cp "$RT/.github/headgate/.claude/rules/go-review.md" .claude/rules/; cp -r "$RT/.github/headgate/knowledge-base/go" .claude/knowledge-base/; fi
+            if [ "$HAS_FRONTEND" = "true" ]; then cp "$RT/.github/headgate/.claude/rules/frontend-review.md" .claude/rules/; cp -r "$RT/.github/headgate/knowledge-base/frontend" .claude/knowledge-base/; fi ;;
           security)
-            install_common_rules
-            cp "$HEADGATE_RUNTIME/.github/headgate/.claude/rules/security-review.md" .claude/rules/
-            copy_kb_dir security
-            install_claude_md
-            ;;
-          *)
-            echo "::error::Unknown HeadGate review setup profile: $PROFILE"
-            exit 1
-            ;;
+            cp "$RT/.github/headgate/.claude/rules/security-review.md" .claude/rules/
+            cp -r "$RT/.github/headgate/knowledge-base/security" .claude/knowledge-base/ ;;
+          *) echo "::error::Unknown HeadGate review setup profile: $PROFILE"; exit 1 ;;
         esac
-
-        install_prompt_fragments
-
-    - name: Install Review Context
-      shell: bash
-      run: |
-        set -euo pipefail
-
-        context_dir="${HEADGATE_CONTEXT_DIR:-$RUNNER_TEMP/headgate-context}"
-        required=(
-          review_context.md
-          prior_headgate_context.json
-          headgate_repo_context.json
-          headgate_features.json
-          headgate_preflight.json
-          headgate_budget.json
-        )
-
-        for file in "${required[@]}"; do
-          if [ ! -f "$context_dir/$file" ]; then
-            echo "::error::HeadGate review context missing $context_dir/$file"
-            exit 1
-          fi
-          cp "$context_dir/$file" "$file"
+        CTX="${HEADGATE_CONTEXT_DIR:-$RUNNER_TEMP/headgate-context}"
+        for f in review_context.md prior_headgate_context.json headgate_repo_context.json headgate_features.json headgate_preflight.json headgate_budget.json; do
+          [ -f "$CTX/$f" ] || { echo "::error::HeadGate review context missing $CTX/$f"; exit 1; }
+          cp "$CTX/$f" "$f"
         done
-
-    - name: Install Review Submission Guard
-      shell: bash
-      run: |
-        set -euo pipefail
-
-        HEADGATE_RUNTIME="$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)"
-        guard_dir="$RUNNER_TEMP/headgate-review-guard"
-        mkdir -p "$guard_dir"
-
-        real_gh="${HEADGATE_REAL_GH:-}"
-        if [ -z "$real_gh" ] || [ "$real_gh" = "$guard_dir/gh" ]; then
-          path_without_guard=""
-          IFS=':' read -r -a path_entries <<< "$PATH"
-          for entry in "${path_entries[@]}"; do
-            if [ "$entry" = "$guard_dir" ]; then
-              continue
-            fi
-            if [ -z "$path_without_guard" ]; then
-              path_without_guard="$entry"
-            else
-              path_without_guard="$path_without_guard:$entry"
-            fi
-          done
-          real_gh="$(PATH="$path_without_guard" command -v gh 2>/dev/null || true)"
+        GD="$RUNNER_TEMP/headgate-review-guard"; mkdir -p "$GD"
+        BIN="${HEADGATECTL_BIN:-$RUNNER_TEMP/headgatectl-target/release/headgatectl}"
+        [ -x "$BIN" ] || BIN="$(command -v headgatectl)"
+        REAL_GH="${HEADGATE_REAL_GH:-}"
+        if [ -z "$REAL_GH" ] || [ "$REAL_GH" = "$GD/gh" ]; then
+          NP=""; IFS=':' read -ra PS <<< "$PATH"; for p in "${PS[@]}"; do [ "$p" = "$GD" ] || NP="${NP:+$NP:}$p"; done
+          REAL_GH="$(PATH="$NP" command -v gh 2>/dev/null || true)"
         fi
-        if [ -z "$real_gh" ]; then
-          echo "::error::HeadGate review setup could not find a real gh binary outside the guard directory"
-          exit 1
-        fi
-        if [ "$real_gh" = "$guard_dir/gh" ]; then
-          echo "::error::HeadGate review setup resolved gh to its own guard wrapper"
-          exit 1
-        fi
-        {
-          printf '#!/usr/bin/env bash\n'
-          printf 'set -euo pipefail\n'
-          printf 'export HEADGATE_REAL_GH=%q\n' "$real_gh"
-          printf 'exec node %q "$@"\n' "$HEADGATE_RUNTIME/.github/headgate/scripts/guard-review-submission.js"
-        } > "$guard_dir/gh"
-        chmod +x "$guard_dir/gh"
-        echo "$guard_dir" >> "$GITHUB_PATH"
-        echo "HEADGATE_RUNTIME=$HEADGATE_RUNTIME" >> "$GITHUB_ENV"
-        echo "HEADGATE_REAL_GH=$real_gh" >> "$GITHUB_ENV"
-
-        workspace_scripts=".github/headgate/scripts"
-        mkdir -p "$workspace_scripts"
-        install_workspace_script() {
-          local name="$1"
-          local src="$HEADGATE_RUNTIME/.github/headgate/scripts/$name"
-          local dst="$workspace_scripts/$name"
-          if [ ! -f "$dst" ] || ! cmp -s "$src" "$dst"; then
-            cp "$src" "$dst"
-          fi
-        }
-
-        install_workspace_script generate-findings-ledger.js
-        install_workspace_script guard-review-submission.js
-        install_workspace_script submit-review.js
+        [ -n "$REAL_GH" ] && [ "$REAL_GH" != "$GD/gh" ] || { echo "::error::HeadGate review setup could not locate real gh binary"; exit 1; }
+        printf '#!/usr/bin/env bash\nset -euo pipefail\nexport HEADGATE_REAL_GH=%q\nexec %q gh-guard -- "$@"\n' "$REAL_GH" "$BIN" > "$GD/gh"
+        chmod +x "$GD/gh"
+        { echo "HEADGATE_RUNTIME=$RT"; echo "HEADGATE_REAL_GH=$REAL_GH"; echo "HEADGATECTL_BIN=$BIN"; } >> "$GITHUB_ENV"
+        echo "$GD" >> "$GITHUB_PATH"

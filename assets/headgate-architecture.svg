@@ -1,161 +1,28 @@
-<svg width="1400" height="760" viewBox="0 0 1400 760" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
-  <title id="title">HeadGate Architecture</title>
-  <desc id="desc">HeadGate pull request review architecture from pull request input through prepare, preflight, model review, ledger, reconciliation, gate, approval mirror, and feedback loop.</desc>
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1400" y2="760" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#060912"/>
-      <stop offset="1" stop-color="#0b1020"/>
-    </linearGradient>
-    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#101827"/>
-      <stop offset="1" stop-color="#08111d"/>
-    </linearGradient>
-    <linearGradient id="red" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#ff2f6d"/>
-      <stop offset="1" stop-color="#ff7043"/>
-    </linearGradient>
-    <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#22d3ee"/>
-      <stop offset="1" stop-color="#38f8b6"/>
-    </linearGradient>
-    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="5" result="blur"/>
-      <feColorMatrix in="blur" type="matrix" values="1 0 0 0 0.12 0 1 0 0 0.05 0 0 1 0 0.12 0 0 0 0.7 0"/>
-      <feMerge>
-        <feMergeNode/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-    <marker id="arrowCyan" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
-      <path d="M2 2L10 6L2 10V2Z" fill="#38f8b6"/>
-    </marker>
-    <marker id="arrowRed" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
-      <path d="M2 2L10 6L2 10V2Z" fill="#ff3d71"/>
-    </marker>
-    <style>
-      .title { font: 800 36px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #f8fafc; letter-spacing: 0; }
-      .subtitle { font: 500 16px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #94a3b8; }
-      .phase { font: 800 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #38f8b6; letter-spacing: 0; }
-      .nodeTitle { font: 800 18px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #f8fafc; letter-spacing: 0; }
-      .nodeBody { font: 500 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #a9b5c7; }
-      .small { font: 500 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #7dd3fc; }
-      .tiny { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #94a3b8; }
-      .badge { font: 800 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #ffb86b; }
-      .box { fill: url(#panel); stroke: #263449; stroke-width: 1.4; }
-      .boxCyan { fill: #071b24; stroke: #38f8b6; stroke-width: 2; }
-      .boxRed { fill: #240817; stroke: #ff3d71; stroke-width: 2; }
-      .boxBlue { fill: #0a1728; stroke: #38bdf8; stroke-width: 2; }
-      .boxPurple { fill: #17112f; stroke: #a78bfa; stroke-width: 2; }
-      .lane { fill: rgba(15, 23, 42, 0.72); stroke: #203047; stroke-width: 1.2; }
-      .line { stroke: #38f8b6; stroke-width: 2.4; marker-end: url(#arrowCyan); }
-      .lineRed { stroke: #ff3d71; stroke-width: 2.4; marker-end: url(#arrowRed); }
-      .dash { stroke: #8b5cf6; stroke-width: 2; stroke-dasharray: 7 7; marker-end: url(#arrowCyan); }
-      .mutedLine { stroke: #334155; stroke-width: 1.5; stroke-dasharray: 5 8; }
-    </style>
-  </defs>
-
-  <rect width="1400" height="760" rx="28" fill="url(#bg)"/>
-  <path d="M60 110H1340M60 200H1340M60 290H1340M60 380H1340M60 470H1340M60 560H1340M60 650H1340" stroke="#132033" stroke-width="1"/>
-  <path d="M120 80V690M250 80V690M380 80V690M510 80V690M640 80V690M770 80V690M900 80V690M1030 80V690M1160 80V690M1290 80V690" stroke="#101a2b" stroke-width="1"/>
-
-  <text x="70" y="58" class="title">HeadGate Architecture</text>
-  <text x="70" y="86" class="subtitle">Structured self-correction runtime for pull request review, policy, gates, feedback, and benchmarks.</text>
-
-  <rect x="70" y="128" width="1260" height="116" rx="18" class="lane"/>
-  <text x="92" y="158" class="phase">1. PREPARE + CLASSIFY</text>
-  <rect x="100" y="176" width="155" height="46" rx="10" class="boxCyan"/>
-  <text x="126" y="204" class="nodeTitle">Pull Request</text>
-  <rect x="305" y="164" width="195" height="70" rx="12" class="boxCyan"/>
-  <text x="344" y="192" class="nodeTitle">Prepare</text>
-  <text x="328" y="215" class="nodeBody">diff, files, context</text>
-  <rect x="550" y="164" width="195" height="70" rx="12" class="boxCyan"/>
-  <text x="588" y="192" class="nodeTitle">Classify</text>
-  <text x="575" y="215" class="nodeBody">R0-R3 + budget</text>
-  <rect x="795" y="164" width="195" height="70" rx="12" class="boxBlue"/>
-  <text x="831" y="192" class="nodeTitle">Features</text>
-  <text x="817" y="215" class="nodeBody">toggles + policy</text>
-  <rect x="1040" y="164" width="250" height="70" rx="12" class="boxPurple"/>
-  <text x="1075" y="192" class="nodeTitle">Context Bundle</text>
-  <text x="1066" y="215" class="nodeBody">repo, prior reviews, rules</text>
-
-  <path d="M255 199H305" class="line"/>
-  <path d="M500 199H550" class="line"/>
-  <path d="M745 199H795" class="line"/>
-  <path d="M990 199H1040" class="line"/>
-
-  <rect x="70" y="280" width="1260" height="180" rx="18" class="lane"/>
-  <text x="92" y="310" class="phase">2. REVIEW ROUTING</text>
-  <rect x="100" y="338" width="220" height="82" rx="12" class="boxRed"/>
-  <text x="129" y="366" class="nodeTitle">Preflight</text>
-  <text x="126" y="389" class="nodeBody">deterministic blockers</text>
-  <text x="126" y="409" class="small">fast fail-closed path</text>
-
-  <rect x="382" y="320" width="160" height="62" rx="12" class="boxBlue"/>
-  <text x="417" y="348" class="nodeTitle">Trivial</text>
-  <text x="411" y="368" class="nodeBody">small diff</text>
-  <rect x="382" y="392" width="160" height="62" rx="12" class="boxBlue"/>
-  <text x="410" y="420" class="nodeTitle">Standard</text>
-  <text x="405" y="440" class="nodeBody">typical PR</text>
-
-  <rect x="592" y="320" width="160" height="62" rx="12" class="boxPurple"/>
-  <text x="636" y="348" class="nodeTitle">Deep</text>
-  <text x="617" y="368" class="nodeBody">complex PR</text>
-  <rect x="592" y="392" width="160" height="62" rx="12" class="boxRed"/>
-  <text x="622" y="420" class="nodeTitle">Security</text>
-  <text x="613" y="440" class="nodeBody">sensitive paths</text>
-
-  <rect x="835" y="338" width="210" height="82" rx="12" class="boxCyan"/>
-  <text x="872" y="366" class="nodeTitle">Findings Ledger</text>
-  <text x="864" y="389" class="nodeBody">coverage, evidence, IDs</text>
-  <text x="864" y="409" class="small">single source of verdict truth</text>
-
-  <rect x="1095" y="338" width="195" height="82" rx="12" class="boxCyan"/>
-  <text x="1134" y="366" class="nodeTitle">Reconcile</text>
-  <text x="1120" y="389" class="nodeBody">threads + stale state</text>
-  <text x="1120" y="409" class="small">current head only</text>
-
-  <path d="M1165 234V264C1165 264 210 264 210 338" class="line"/>
-  <path d="M320 379H365" class="line"/>
-  <path d="M542 351H575" class="line"/>
-  <path d="M542 423H575" class="line"/>
-  <path d="M752 351H835" class="line"/>
-  <path d="M752 423H835" class="line"/>
-  <path d="M1045 379H1095" class="line"/>
-  <path d="M210 420V494H196" class="lineRed"/>
-  <text x="107" y="496" class="badge">blocking preflight skips model jobs</text>
-
-  <rect x="70" y="506" width="1260" height="128" rx="18" class="lane"/>
-  <text x="92" y="536" class="phase">3. GATE + FEEDBACK</text>
-  <rect x="120" y="564" width="190" height="54" rx="12" class="boxRed"/>
-  <text x="170" y="596" class="nodeTitle">Gate</text>
-  <rect x="365" y="548" width="220" height="86" rx="12" class="boxCyan"/>
-  <text x="404" y="578" class="nodeTitle">headgate/gate</text>
-  <text x="391" y="603" class="nodeBody">branch protection status</text>
-  <rect x="645" y="548" width="220" height="86" rx="12" class="boxBlue"/>
-  <text x="684" y="578" class="nodeTitle">Approval Mirror</text>
-  <text x="671" y="603" class="nodeBody">eligible R0-R2 approvals</text>
-  <rect x="925" y="548" width="165" height="86" rx="12" class="boxPurple"/>
-  <text x="960" y="578" class="nodeTitle">Human Gate</text>
-  <text x="952" y="603" class="nodeBody">R3 recovery path</text>
-  <rect x="1145" y="548" width="150" height="86" rx="12" class="boxCyan"/>
-  <text x="1181" y="578" class="nodeTitle">Feedback</text>
-  <text x="1168" y="603" class="nodeBody">bounded re-review</text>
-
-  <path d="M1192 420V490C1192 490 215 490 215 564" class="line"/>
-  <path d="M310 591H365" class="line"/>
-  <path d="M585 591H645" class="line"/>
-  <path d="M865 591H925" class="dash"/>
-  <path d="M1090 591H1145" class="dash"/>
-  <path d="M1220 548V500C1220 500 647 500 647 234" class="dash"/>
-
-  <rect x="70" y="666" width="1260" height="48" rx="14" class="box"/>
-  <circle cx="100" cy="690" r="6" fill="#38f8b6"/>
-  <text x="116" y="694" class="tiny">local Rust runtime</text>
-  <circle cx="274" cy="690" r="6" fill="#ff3d71"/>
-  <text x="290" y="694" class="tiny">fail-closed blockers</text>
-  <circle cx="486" cy="690" r="6" fill="#38bdf8"/>
-  <text x="502" y="694" class="tiny">model review jobs</text>
-  <circle cx="704" cy="690" r="6" fill="#a78bfa"/>
-  <text x="720" y="694" class="tiny">feedback and human paths</text>
-  <text x="1045" y="694" class="tiny">Source of truth: README, .headgate.yml, tools/headgatectl, .github/headgate</text>
+<svg width="1400" height="760" viewBox="0 0 1400 760" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc"> <title id="title">HeadGate Architecture</title>
+<desc id="desc">HeadGate pull request review architecture from pull request input through prepare, preflight, model review, ledger, reconciliation, gate, approval mirror, and feedback loop.</desc> <defs> <linearGradient id="bg" x1="0" y1="0" x2="1400" y2="760" gradientUnits="userSpaceOnUse"> <stop stop-color="#060912"/>
+<stop offset="1" stop-color="#0b1020"/> </linearGradient> <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1"> <stop stop-color="#101827"/> <stop offset="1" stop-color="#08111d"/> </linearGradient> <linearGradient id="red" x1="0" y1="0" x2="1" y2="1"> <stop stop-color="#ff2f6d"/> <stop offset="1" stop-color="#ff7043"/>
+</linearGradient> <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="1"> <stop stop-color="#22d3ee"/> <stop offset="1" stop-color="#38f8b6"/> </linearGradient> <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%"> <feGaussianBlur stdDeviation="5" result="blur"/>
+<feColorMatrix in="blur" type="matrix" values="1 0 0 0 0.12 0 1 0 0 0.05 0 0 1 0 0.12 0 0 0 0.7 0"/> <feMerge> <feMergeNode/> <feMergeNode in="SourceGraphic"/> </feMerge> </filter> <marker id="arrowCyan" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+<path d="M2 2L10 6L2 10V2Z" fill="#38f8b6"/> </marker> <marker id="arrowRed" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth"> <path d="M2 2L10 6L2 10V2Z" fill="#ff3d71"/> </marker> <style> .title { font: 800 36px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #f8fafc; letter-spacing: 0; } .subtitle { font: 500 16px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #94a3b8; } .phase { font: 800 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #38f8b6; letter-spacing: 0; } .nodeTitle { font: 800 18px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #f8fafc; letter-spacing: 0; } .nodeBody { font: 500 13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #a9b5c7; } .small { font: 500 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #7dd3fc; } .tiny { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #94a3b8; } .badge { font: 800 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #ffb86b; } .box { fill: url(#panel); stroke: #263449; stroke-width: 1.4; } .boxCyan { fill: #071b24; stroke: #38f8b6; stroke-width: 2; } .boxRed { fill: #240817; stroke: #ff3d71; stroke-width: 2; } .boxBlue { fill: #0a1728; stroke: #38bdf8; stroke-width: 2; } .boxPurple { fill: #17112f; stroke: #a78bfa; stroke-width: 2; } .lane { fill: rgba(15, 23, 42, 0.72); stroke: #203047; stroke-width: 1.2; } .line { stroke: #38f8b6; stroke-width: 2.4; marker-end: url(#arrowCyan); } .lineRed { stroke: #ff3d71; stroke-width: 2.4; marker-end: url(#arrowRed); } .dash { stroke: #8b5cf6; stroke-width: 2; stroke-dasharray: 7 7; marker-end: url(#arrowCyan); } .mutedLine { stroke: #334155; stroke-width: 1.5; stroke-dasharray: 5 8; } </style>
+</defs> <rect width="1400" height="760" rx="28" fill="url(#bg)"/> <path d="M60 110H1340M60 200H1340M60 290H1340M60 380H1340M60 470H1340M60 560H1340M60 650H1340" stroke="#132033" stroke-width="1"/>
+<path d="M120 80V690M250 80V690M380 80V690M510 80V690M640 80V690M770 80V690M900 80V690M1030 80V690M1160 80V690M1290 80V690" stroke="#101a2b" stroke-width="1"/> <text x="70" y="58" class="title">HeadGate Architecture</text>
+<text x="70" y="86" class="subtitle">Structured self-correction runtime for pull request review, policy, gates, feedback, and benchmarks.</text> <rect x="70" y="128" width="1260" height="116" rx="18" class="lane"/> <text x="92" y="158" class="phase">1. PREPARE + CLASSIFY</text>
+<rect x="100" y="176" width="155" height="46" rx="10" class="boxCyan"/> <text x="126" y="204" class="nodeTitle">Pull Request</text> <rect x="305" y="164" width="195" height="70" rx="12" class="boxCyan"/> <text x="344" y="192" class="nodeTitle">Prepare</text>
+<text x="328" y="215" class="nodeBody">diff, files, context</text> <rect x="550" y="164" width="195" height="70" rx="12" class="boxCyan"/> <text x="588" y="192" class="nodeTitle">Classify</text> <text x="575" y="215" class="nodeBody">R0-R3 + budget</text>
+<rect x="795" y="164" width="195" height="70" rx="12" class="boxBlue"/> <text x="831" y="192" class="nodeTitle">Features</text> <text x="817" y="215" class="nodeBody">toggles + policy</text> <rect x="1040" y="164" width="250" height="70" rx="12" class="boxPurple"/>
+<text x="1075" y="192" class="nodeTitle">Context Bundle</text> <text x="1066" y="215" class="nodeBody">repo, prior reviews, rules</text> <path d="M255 199H305" class="line"/> <path d="M500 199H550" class="line"/> <path d="M745 199H795" class="line"/> <path d="M990 199H1040" class="line"/>
+<rect x="70" y="280" width="1260" height="180" rx="18" class="lane"/> <text x="92" y="310" class="phase">2. REVIEW ROUTING</text> <rect x="100" y="338" width="220" height="82" rx="12" class="boxRed"/> <text x="129" y="366" class="nodeTitle">Preflight</text>
+<text x="126" y="389" class="nodeBody">deterministic blockers</text> <text x="126" y="409" class="small">fast fail-closed path</text> <rect x="382" y="320" width="160" height="62" rx="12" class="boxBlue"/> <text x="417" y="348" class="nodeTitle">Trivial</text> <text x="411" y="368" class="nodeBody">small diff</text>
+<rect x="382" y="392" width="160" height="62" rx="12" class="boxBlue"/> <text x="410" y="420" class="nodeTitle">Standard</text> <text x="405" y="440" class="nodeBody">typical PR</text> <rect x="592" y="320" width="160" height="62" rx="12" class="boxPurple"/> <text x="636" y="348" class="nodeTitle">Deep</text>
+<text x="617" y="368" class="nodeBody">complex PR</text> <rect x="592" y="392" width="160" height="62" rx="12" class="boxRed"/> <text x="622" y="420" class="nodeTitle">Security</text> <text x="613" y="440" class="nodeBody">sensitive paths</text> <rect x="835" y="338" width="210" height="82" rx="12" class="boxCyan"/>
+<text x="872" y="366" class="nodeTitle">Findings Ledger</text> <text x="864" y="389" class="nodeBody">coverage, evidence, IDs</text> <text x="864" y="409" class="small">single source of verdict truth</text> <rect x="1095" y="338" width="195" height="82" rx="12" class="boxCyan"/>
+<text x="1134" y="366" class="nodeTitle">Reconcile</text> <text x="1120" y="389" class="nodeBody">threads + stale state</text> <text x="1120" y="409" class="small">current head only</text> <path d="M1165 234V264C1165 264 210 264 210 338" class="line"/> <path d="M320 379H365" class="line"/>
+<path d="M542 351H575" class="line"/> <path d="M542 423H575" class="line"/> <path d="M752 351H835" class="line"/> <path d="M752 423H835" class="line"/> <path d="M1045 379H1095" class="line"/> <path d="M210 420V494H196" class="lineRed"/> <text x="107" y="496" class="badge">blocking preflight skips model jobs</text>
+<rect x="70" y="506" width="1260" height="128" rx="18" class="lane"/> <text x="92" y="536" class="phase">3. GATE + FEEDBACK</text> <rect x="120" y="564" width="190" height="54" rx="12" class="boxRed"/> <text x="170" y="596" class="nodeTitle">Gate</text>
+<rect x="365" y="548" width="220" height="86" rx="12" class="boxCyan"/> <text x="404" y="578" class="nodeTitle">headgate/gate</text> <text x="391" y="603" class="nodeBody">branch protection status</text> <rect x="645" y="548" width="220" height="86" rx="12" class="boxBlue"/>
+<text x="684" y="578" class="nodeTitle">Approval Mirror</text> <text x="671" y="603" class="nodeBody">eligible R0-R2 approvals</text> <rect x="925" y="548" width="165" height="86" rx="12" class="boxPurple"/> <text x="960" y="578" class="nodeTitle">Human Gate</text>
+<text x="952" y="603" class="nodeBody">R3 recovery path</text> <rect x="1145" y="548" width="150" height="86" rx="12" class="boxCyan"/> <text x="1181" y="578" class="nodeTitle">Feedback</text> <text x="1168" y="603" class="nodeBody">bounded re-review</text> <path d="M1192 420V490C1192 490 215 490 215 564" class="line"/>
+<path d="M310 591H365" class="line"/> <path d="M585 591H645" class="line"/> <path d="M865 591H925" class="dash"/> <path d="M1090 591H1145" class="dash"/> <path d="M1220 548V500C1220 500 647 500 647 234" class="dash"/> <rect x="70" y="666" width="1260" height="48" rx="14" class="box"/>
+<circle cx="100" cy="690" r="6" fill="#38f8b6"/> <text x="116" y="694" class="tiny">local Rust runtime</text> <circle cx="274" cy="690" r="6" fill="#ff3d71"/> <text x="290" y="694" class="tiny">fail-closed blockers</text> <circle cx="486" cy="690" r="6" fill="#38bdf8"/>
+<text x="502" y="694" class="tiny">model review jobs</text> <circle cx="704" cy="690" r="6" fill="#a78bfa"/> <text x="720" y="694" class="tiny">feedback and human paths</text> <text x="1045" y="694" class="tiny">Source of truth: README, .headgate.yml, tools/headgatectl, .github/headgate</text>
 </svg>

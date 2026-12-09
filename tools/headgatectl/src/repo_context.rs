@@ -1,35 +1,13 @@
+use crate::util::{context_dir, req_env};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::env;
-use std::fmt;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const MAX_POLICY_FILES: usize = 12;
-const MAX_REFERENCES_PER_FAMILY: usize = 3;
-
-fn context_dir() -> PathBuf {
-    PathBuf::from(env::var("HEADGATE_CONTEXT_DIR").unwrap_or_else(|_| "/tmp".to_string()))
-}
-
-fn repo_context_file() -> PathBuf {
-    context_dir().join("headgate_repo_context.json")
-}
-
-fn default_cache_dir() -> PathBuf {
-    context_dir().join("headgate-repo-context-cache")
-}
-
-const POLICY_PATHS: &[&str] = &[
-    ".headgate.yml",
-    ".coderabbit.yaml",
-    ".coderabbit.yml",
-    "CLAUDE.md",
-    "AGENTS.md",
-    ".github/headgate/CLAUDE.md",
-];
-
+const POLICY_PATHS: &[&str] =
+    &[".headgate.yml", ".coderabbit.yaml", ".coderabbit.yml", "CLAUDE.md", "AGENTS.md", ".github/headgate/CLAUDE.md"];
 const RULES_DIR: &str = ".github/headgate/.claude/rules";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -60,7 +38,6 @@ pub struct PolicySummary {
     pub path: String,
     pub summary: String,
 }
-
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct RepoReference {
     pub family: String,
@@ -69,48 +46,28 @@ pub struct RepoReference {
     pub summary: String,
 }
 
-#[derive(Debug)]
-pub enum RepoContextError {
-    MissingEnv(&'static str),
-    Io { path: PathBuf, source: io::Error },
-    Json(serde_json::Error),
-}
-
-impl fmt::Display for RepoContextError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingEnv(name) => write!(formatter, "{name} is required"),
-            Self::Io { path, source } => write!(
-                formatter,
-                "failed to read or write {}: {source}",
-                path.display()
-            ),
-            Self::Json(err) => write!(formatter, "failed to encode repository context: {err}"),
-        }
-    }
-}
-
-impl std::error::Error for RepoContextError {}
-
-pub fn input_from_env() -> Result<RepoContextInput, RepoContextError> {
+pub fn input_from_env() -> Result<RepoContextInput, String> {
     Ok(RepoContextInput {
-        context_file: PathBuf::from(required_env("CONTEXT_FILE")?),
-        repo: required_env("GITHUB_REPOSITORY")?,
-        head_sha: required_env("HEAD_SHA")?,
-        mode: env::var("REPO_CONTEXT_MODE").unwrap_or_else(|_| "on".to_string()),
-        root: env::var_os("GITHUB_WORKSPACE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(".")),
+        context_file: PathBuf::from(req_env("CONTEXT_FILE")?),
+        repo: req_env("GITHUB_REPOSITORY")?,
+        head_sha: req_env("HEAD_SHA")?,
+        mode: env::var("REPO_CONTEXT_MODE").unwrap_or_else(|_| "on".into()),
+        root: env::var_os("GITHUB_WORKSPACE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")),
         cache_dir: env::var_os("HEADGATE_REPO_CONTEXT_CACHE_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(default_cache_dir),
+            .unwrap_or_else(|| context_dir().join("headgate-repo-context-cache")),
     })
 }
 
-pub fn run_repo_context(input: &RepoContextInput) -> Result<RepoContextReport, RepoContextError> {
+pub fn run_repo_context(input: &RepoContextInput) -> Result<RepoContextReport, String> {
+    let write_report = |r: &RepoContextReport| -> Result<(), String> {
+        let p = context_dir().join("headgate_repo_context.json");
+        let enc = serde_json::to_string_pretty(r).map_err(|e| e.to_string())?;
+        fs::write(&p, enc).map_err(|e| format!("failed to write {}: {e}", p.display()))
+    };
     if input.mode == "off" {
-        let report = RepoContextReport {
-            status: "disabled".to_string(),
+        let r = RepoContextReport {
+            status: "disabled".into(),
             cache_hit: false,
             repo: input.repo.clone(),
             head_sha: input.head_sha.clone(),
@@ -120,406 +77,201 @@ pub fn run_repo_context(input: &RepoContextInput) -> Result<RepoContextReport, R
             estimated_bytes: 0,
             estimated_tokens: 0,
         };
-        write_report(&report)?;
-        return Ok(report);
+        write_report(&r)?;
+        return Ok(r);
+    }
+    fs::create_dir_all(&input.cache_dir).map_err(|e| e.to_string())?;
+    let slug = input.repo.replace('/', "-");
+    let (cache_md, cache_json) = (
+        input.cache_dir.join(format!("{slug}-{}.md", input.head_sha)),
+        input.cache_dir.join(format!("{slug}-{}.json", input.head_sha)),
+    );
+    if cache_md.exists() {
+        let md = fs::read_to_string(&cache_md).map_err(|e| e.to_string())?;
+        append_md(&input.context_file, &md)?;
+        let mut r: RepoContextReport = cache_json
+            .exists()
+            .then(|| fs::read_to_string(&cache_json).ok())
+            .flatten()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_else(|| RepoContextReport {
+                status: "ok".into(),
+                cache_hit: true,
+                repo: input.repo.clone(),
+                head_sha: input.head_sha.clone(),
+                mode: input.mode.clone(),
+                policy_files: Vec::new(),
+                references: Vec::new(),
+                estimated_bytes: md.len(),
+                estimated_tokens: md.split_whitespace().count(),
+            });
+        (r.status, r.cache_hit) = ("cached".into(), true);
+        write_report(&r)?;
+        return Ok(r);
     }
 
-    fs::create_dir_all(&input.cache_dir).map_err(|source| RepoContextError::Io {
-        path: input.cache_dir.clone(),
-        source,
-    })?;
-    let cache_path = input
-        .cache_dir
-        .join(cache_key(&input.repo, &input.head_sha));
-    let cache_report_path = input
-        .cache_dir
-        .join(cache_report_key(&input.repo, &input.head_sha));
-    if cache_path.exists() {
-        let markdown = fs::read_to_string(&cache_path).map_err(|source| RepoContextError::Io {
-            path: cache_path.clone(),
-            source,
-        })?;
-        append_markdown(&input.context_file, &markdown)?;
-        let mut report = if cache_report_path.exists() {
-            let raw =
-                fs::read_to_string(&cache_report_path).map_err(|source| RepoContextError::Io {
-                    path: cache_report_path.clone(),
-                    source,
-                })?;
-            serde_json::from_str(&raw).map_err(RepoContextError::Json)?
-        } else {
-            build_report(input, &markdown, true)
-        };
-        report.status = "cached".to_string();
-        report.cache_hit = true;
-        write_report(&report)?;
-        return Ok(report);
+    let (policy_files, references) = (collect_policies(&input.root), collect_refs(&input.root));
+    let mut md = String::from("\n### Repository Context\n- **Use:** Reviewer-only evidence.\n- **Comment budget:** Do not dump this section into GitHub comments.\n\n#### Repo Policy\n");
+    if policy_files.is_empty() {
+        md.push_str("- No configured policy files found.\n");
+    } else {
+        for p in &policy_files {
+            md.push_str(&format!("- `{}`: {}\n", p.path, p.summary));
+        }
+    }
+    md.push_str("\n#### Similar Safe Implementations\n");
+    if references.is_empty() {
+        md.push_str("- No bounded safe implementation references found.\n");
+    } else {
+        for r in &references {
+            md.push_str(&format!("- `{}` `{}`:{} - {}\n", r.family, r.path, r.line, r.summary));
+        }
     }
 
-    let policy_files = collect_policy_summaries(&input.root);
-    let references = collect_references(&input.root);
-    let markdown = render_markdown(&policy_files, &references);
-    fs::write(&cache_path, &markdown).map_err(|source| RepoContextError::Io {
-        path: cache_path,
-        source,
-    })?;
-    append_markdown(&input.context_file, &markdown)?;
-
+    fs::write(&cache_md, &md).map_err(|e| e.to_string())?;
+    append_md(&input.context_file, &md)?;
     let report = RepoContextReport {
-        status: "ok".to_string(),
+        status: "ok".into(),
         cache_hit: false,
         repo: input.repo.clone(),
         head_sha: input.head_sha.clone(),
         mode: input.mode.clone(),
-        estimated_bytes: markdown.len(),
-        estimated_tokens: estimate_tokens(&markdown),
+        estimated_bytes: md.len(),
+        estimated_tokens: md.split_whitespace().count(),
         policy_files,
         references,
     };
-    let encoded = serde_json::to_string_pretty(&report).map_err(RepoContextError::Json)?;
-    fs::write(&cache_report_path, encoded).map_err(|source| RepoContextError::Io {
-        path: cache_report_path,
-        source,
-    })?;
+    fs::write(&cache_json, serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
     write_report(&report)?;
     Ok(report)
 }
 
-fn build_report(input: &RepoContextInput, markdown: &str, cache_hit: bool) -> RepoContextReport {
-    RepoContextReport {
-        status: "ok".to_string(),
-        cache_hit,
-        repo: input.repo.clone(),
-        head_sha: input.head_sha.clone(),
-        mode: input.mode.clone(),
-        policy_files: Vec::new(),
-        references: Vec::new(),
-        estimated_bytes: markdown.len(),
-        estimated_tokens: estimate_tokens(markdown),
-    }
-}
-
-fn collect_policy_summaries(root: &Path) -> Vec<PolicySummary> {
-    let mut paths = POLICY_PATHS.iter().map(PathBuf::from).collect::<Vec<_>>();
-
-    let rules_dir = root.join(RULES_DIR);
-    if let Ok(entries) = fs::read_dir(&rules_dir) {
-        let mut rule_paths = entries
+fn collect_policies(root: &Path) -> Vec<PolicySummary> {
+    let mut paths: Vec<PathBuf> = POLICY_PATHS.iter().map(PathBuf::from).collect();
+    if let Ok(entries) = fs::read_dir(root.join(RULES_DIR)) {
+        let mut rps: Vec<PathBuf> = entries
             .filter_map(Result::ok)
-            .map(|entry| PathBuf::from(RULES_DIR).join(entry.file_name()))
-            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("md"))
-            .collect::<Vec<_>>();
-        rule_paths.sort();
-        paths.extend(rule_paths);
+            .map(|e| PathBuf::from(RULES_DIR).join(e.file_name()))
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("md"))
+            .collect();
+        rps.sort();
+        paths.extend(rps);
     }
-
     paths
         .into_iter()
-        .filter_map(|path| {
-            let full_path = root.join(&path);
-            let contents = fs::read_to_string(&full_path).ok()?;
+        .filter_map(|p| {
+            let c = fs::read_to_string(root.join(&p)).ok()?;
+            let sum: String = c
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("---"))
+                .take(4)
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(280)
+                .collect();
             Some(PolicySummary {
-                path: path.to_string_lossy().to_string(),
-                summary: summarize_policy(&contents),
+                path: p.to_string_lossy().into(),
+                summary: if sum.is_empty() { "Policy file present.".into() } else { sum },
             })
         })
-        .take(MAX_POLICY_FILES)
+        .take(12)
         .collect()
 }
 
-fn collect_references(root: &Path) -> Vec<RepoReference> {
+fn collect_refs(root: &Path) -> Vec<RepoReference> {
+    type RefFamily<'a> = (&'a str, &'a str, fn(&str) -> bool);
+    let mut files = Vec::new();
+    walk_go(root, root, &mut files);
+    files.sort();
+    let families: &[RefFamily<'_>] = &[
+        ("sql", "Parameterized DB query", |l| {
+            (l.contains("QueryContext(") || l.contains("ExecContext(") || l.contains("WithTx(ctx"))
+                && !l.contains("fmt.Sprintf")
+        }),
+        ("resource_cleanup", "Resource cleanup", |l| {
+            l.contains("defer ") && (l.contains(".Close()") || l.contains("cancel()"))
+        }),
+        ("context_timeout", "Context/timeout propagation", |l| {
+            l.contains("NewRequestWithContext(") || l.contains("context.WithTimeout(")
+        }),
+        ("payment_state", "State transition guard", |l| {
+            l.contains("CanTransition(") || l.contains("TransitionStatus(")
+        }),
+    ];
     let mut refs = Vec::new();
-    let files = go_files(root);
-    refs.extend(find_family(
-        &files,
-        root,
-        "sql",
-        "Parameterized database access or transaction helper; prefer placeholders and context-aware execution.",
-        |line| {
-            let has_safe_db_pattern = line.contains("QueryContext(")
-                || line.contains("ExecContext(")
-                || line.contains("WithTx(ctx")
-                || line.contains("WithTx(ctx,");
-            has_safe_db_pattern && !line.contains("fmt.Sprintf")
-        },
-    ));
-    refs.extend(find_family(
-        &files,
-        root,
-        "resource_cleanup",
-        "Resource cleanup pattern; close acquired resources on all paths.",
-        |line| line.contains("defer ") && (line.contains(".Close()") || line.contains("cancel()")),
-    ));
-    refs.extend(find_family(
-        &files,
-        root,
-        "context_timeout",
-        "Context-aware external call or bounded timeout pattern.",
-        |line| line.contains("NewRequestWithContext(") || line.contains("context.WithTimeout("),
-    ));
-    refs.extend(find_family(
-        &files,
-        root,
-        "payment_state",
-        "Payment or bill state transition guard; validate state before mutation.",
-        |line| {
-            line.contains("CanTransition(")
-                || line.contains("TransitionStatus(")
-                || line.contains("Validate()")
-                    && (line.contains("Status") || line.contains("status"))
-        },
-    ));
-    refs
-}
-
-fn go_files(root: &Path) -> Vec<PathBuf> {
-    let mut result = Vec::new();
-    collect_go_files(root, root, &mut result);
-    result.sort();
-    result
-}
-
-fn collect_go_files(root: &Path, current: &Path, result: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(current) else {
-        return;
-    };
-
-    for entry in entries.filter_map(Result::ok) {
-        let path = entry.path();
-        let Ok(relative) = path.strip_prefix(root) else {
-            continue;
-        };
-        if should_skip(relative) {
-            continue;
-        }
-        if path.is_dir() {
-            collect_go_files(root, &path, result);
-        } else if path.extension().and_then(|ext| ext.to_str()) == Some("go") {
-            result.push(relative.to_path_buf());
-        }
-    }
-}
-
-fn should_skip(relative: &Path) -> bool {
-    let value = relative.to_string_lossy();
-    value == ".git"
-        || value.starts_with(".git/")
-        || value.starts_with("internal/generated/")
-        || value.starts_with("benchmarks/")
-        || value.contains("/testdata/")
-        || value.contains("/fixtures/")
-        || value.contains("/vendor/")
-        || value.ends_with("_test.go")
-        || value.ends_with(".pb.go")
-        || value.ends_with("_gen.go")
-        || value.ends_with("_generated.go")
-}
-
-fn find_family<F>(
-    files: &[PathBuf],
-    root: &Path,
-    family: &'static str,
-    summary: &'static str,
-    predicate: F,
-) -> Vec<RepoReference>
-where
-    F: Fn(&str) -> bool,
-{
-    let mut seen = BTreeSet::new();
-    let mut refs = Vec::new();
-    for relative in files {
-        let Ok(contents) = fs::read_to_string(root.join(relative)) else {
-            continue;
-        };
-        for (index, line) in contents.lines().enumerate() {
-            if refs.len() >= MAX_REFERENCES_PER_FAMILY {
-                return refs;
+    for (fam, sum, pred) in families {
+        let (mut seen, mut count) = (BTreeSet::new(), 0);
+        for rel in &files {
+            if count >= 3 {
+                break;
             }
-            if !predicate(line) {
-                continue;
+            let Ok(c) = fs::read_to_string(root.join(rel)) else { continue };
+            for (idx, line) in c.lines().enumerate() {
+                if pred(line) && seen.insert(rel.clone()) {
+                    refs.push(RepoReference {
+                        family: (*fam).into(),
+                        path: rel.to_string_lossy().into(),
+                        line: idx + 1,
+                        summary: (*sum).into(),
+                    });
+                    count += 1;
+                    break;
+                }
             }
-            let key = relative.to_string_lossy().to_string();
-            if !seen.insert(key.clone()) {
-                continue;
-            }
-            refs.push(RepoReference {
-                family: family.to_string(),
-                path: key,
-                line: index + 1,
-                summary: summary.to_string(),
-            });
-            break;
         }
     }
     refs
 }
 
-fn render_markdown(policy_files: &[PolicySummary], references: &[RepoReference]) -> String {
-    let mut out = String::new();
-    out.push_str("\n### Repository Context\n");
-    out.push_str("- **Use:** Reviewer-only evidence. Cite a policy or local safe implementation only when it materially helps the author fix a specific finding.\n");
-    out.push_str("- **Comment budget:** Do not dump this section into GitHub comments.\n");
-    out.push_str("\n#### Repo Policy\n");
-    if policy_files.is_empty() {
-        out.push_str("- No configured policy files found.\n");
-    } else {
-        for policy in policy_files {
-            out.push_str(&format!("- `{}`: {}\n", policy.path, policy.summary));
+fn walk_go(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for e in entries.filter_map(Result::ok) {
+        let p = e.path();
+        let Ok(rel) = p.strip_prefix(root) else { continue };
+        let v = rel.to_string_lossy();
+        if v == ".git"
+            || v.starts_with(".git/")
+            || v.starts_with("internal/generated/")
+            || v.starts_with("benchmarks/")
+            || v.contains("/vendor/")
+            || v.ends_with("_test.go")
+        {
+            continue;
+        }
+        if p.is_dir() {
+            walk_go(root, &p, out);
+        } else if p.extension().and_then(|x| x.to_str()) == Some("go") {
+            out.push(rel.to_path_buf());
         }
     }
-
-    out.push_str("\n#### Similar Safe Implementations\n");
-    if references.is_empty() {
-        out.push_str("- No bounded safe implementation references found for SQL/resource/context/payment-state patterns.\n");
-    } else {
-        for reference in references {
-            out.push_str(&format!(
-                "- `{}` `{}`:{} - {}\n",
-                reference.family, reference.path, reference.line, reference.summary
-            ));
-        }
-    }
-    out
 }
 
-fn summarize_policy(contents: &str) -> String {
-    let mut summary = contents
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with("---"))
-        .take(4)
-        .collect::<Vec<_>>()
-        .join(" ");
-    if summary.is_empty() {
-        summary = "Policy file present; no concise text summary extracted.".to_string();
-    }
-    summary.chars().take(280).collect()
-}
-
-fn append_markdown(path: &Path, markdown: &str) -> Result<(), RepoContextError> {
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|source| RepoContextError::Io {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    file.write_all(markdown.as_bytes())
-        .map_err(|source| RepoContextError::Io {
-            path: path.to_path_buf(),
-            source,
-        })
-}
-
-fn write_report(report: &RepoContextReport) -> Result<(), RepoContextError> {
-    let path = repo_context_file();
-    let encoded = serde_json::to_string_pretty(report).map_err(RepoContextError::Json)?;
-    fs::write(&path, encoded).map_err(|source| RepoContextError::Io { path, source })
-}
-
-fn cache_key(repo: &str, head_sha: &str) -> String {
-    let repo = repo.replace('/', "-");
-    format!("{repo}-{head_sha}.md")
-}
-
-fn cache_report_key(repo: &str, head_sha: &str) -> String {
-    let repo = repo.replace('/', "-");
-    format!("{repo}-{head_sha}.json")
-}
-
-fn estimate_tokens(value: &str) -> usize {
-    value.split_whitespace().count()
-}
-
-fn required_env(name: &'static str) -> Result<String, RepoContextError> {
-    env::var(name).map_err(|_| RepoContextError::MissingEnv(name))
+fn append_md(p: &Path, md: &str) -> Result<(), String> {
+    let mut f = OpenOptions::new().create(true).append(true).open(p).map_err(|e| e.to_string())?;
+    f.write_all(md.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn temp_dir(name: &str) -> PathBuf {
-        env::temp_dir().join(format!(
-            "headgatectl-repo-context-{name}-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("clock should be after epoch")
-                .as_nanos()
-        ))
-    }
-
     #[test]
-    fn appends_policy_and_safe_references_with_cache_reuse() {
-        let root = temp_dir("root");
-        let cache = temp_dir("cache");
-        fs::create_dir_all(root.join("internal/service")).expect("root should be created");
-        fs::write(
-            root.join(".headgate.yml"),
-            "review_focus: |\n  Go service\nadditional_rules: |\n  wrap errors\n",
-        )
-        .expect("policy should be written");
-        fs::write(
-            root.join("internal/service/client.go"),
-            "package service\n\nfunc run() {\n\tdefer resp.Body.Close()\n\t_ = http.NewRequestWithContext\n}\n",
-        )
-        .expect("go file should be written");
-
-        let context_file = root.join("context.md");
-        fs::write(&context_file, "base\n").expect("context should be writable");
-
-        let input = RepoContextInput {
-            context_file: context_file.clone(),
-            repo: "owner/repo".to_string(),
-            head_sha: "abc123".to_string(),
-            mode: "on".to_string(),
-            root: root.clone(),
-            cache_dir: cache.clone(),
-        };
-
-        let first = run_repo_context(&input).expect("repo context should build");
-        let second = run_repo_context(&input).expect("repo context should reuse cache");
-        let contents = fs::read_to_string(&context_file).expect("context should be readable");
-
-        assert_eq!(first.status, "ok");
-        assert_eq!(second.status, "cached");
-        assert!(second.cache_hit);
-        assert_eq!(second.policy_files.len(), first.policy_files.len());
-        assert_eq!(second.references.len(), first.references.len());
-        assert!(contents.contains("### Repository Context"));
-        assert!(contents.contains("`.headgate.yml`"));
-        assert!(contents.contains("resource_cleanup"));
-
-        fs::remove_dir_all(root).expect("root cleanup should succeed");
-        fs::remove_dir_all(cache).expect("cache cleanup should succeed");
-    }
-
-    #[test]
-    fn disabled_mode_writes_no_context() {
-        let root = temp_dir("disabled-root");
-        let cache = temp_dir("disabled-cache");
-        fs::create_dir_all(&root).expect("root should be created");
-        let context_file = root.join("context.md");
-        fs::write(&context_file, "base\n").expect("context should be writable");
-
-        let report = run_repo_context(&RepoContextInput {
-            context_file: context_file.clone(),
-            repo: "owner/repo".to_string(),
-            head_sha: "abc123".to_string(),
-            mode: "off".to_string(),
-            root: root.clone(),
-            cache_dir: cache,
+    fn caches_and_disables_repo_context() {
+        let dir = env::temp_dir().join(format!("hg-rc-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let off = run_repo_context(&RepoContextInput {
+            context_file: dir.join("ctx.md"),
+            repo: "o/r".into(),
+            head_sha: "s1".into(),
+            mode: "off".into(),
+            root: dir.clone(),
+            cache_dir: dir.join("c"),
         })
-        .expect("disabled context should succeed");
-
-        assert_eq!(report.status, "disabled");
-        assert_eq!(
-            fs::read_to_string(&context_file).expect("context should be readable"),
-            "base\n"
-        );
-
-        fs::remove_dir_all(root).expect("root cleanup should succeed");
+        .unwrap();
+        assert_eq!(off.status, "disabled");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

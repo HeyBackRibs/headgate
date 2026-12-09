@@ -1,20 +1,20 @@
 name: HeadGate Runtime
-description: Resolve the checked-out action path for the central HeadGate runtime
-
+description: Resolve the trusted HeadGate runtime root and build headgatectl
 outputs:
   path:
-    description: Absolute path to the HeadGate repository checkout used by this action
-    value: ${{ steps.path.outputs.path }}
-
+    description: Local filesystem path of the checked-out HeadGate runtime
+    value: ${{ steps.loc.outputs.path }}
 runs:
   using: composite
   steps:
-    - name: Resolve Path
-      id: path
+    - name: Resolve Runtime & Build headgatectl
+      id: loc
       shell: bash
       run: |
         set -euo pipefail
-        runtime_path="$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)"
-        test -f "$runtime_path/tools/headgatectl/Cargo.toml"
-        test -d "$runtime_path/.github/headgate"
-        echo "path=$runtime_path" >> "$GITHUB_OUTPUT"
+        rt="$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)"
+        td="$RUNNER_TEMP/headgatectl-target"
+        CARGO_TARGET_DIR="$td" cargo build --release --manifest-path "$rt/tools/headgatectl/Cargo.toml"
+        echo "path=$rt" >> "$GITHUB_OUTPUT"
+        echo "HEADGATECTL_BIN=$td/release/headgatectl" >> "$GITHUB_ENV"
+        echo "$td/release" >> "$GITHUB_PATH"

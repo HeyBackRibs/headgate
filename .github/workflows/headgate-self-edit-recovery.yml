@@ -1,110 +1,27 @@
 name: HeadGate Recovery
-
 on:
   workflow_run:
     workflows: ["HeadGate", ".github/workflows/headgate.yml", "headgate.yml"]
     types: [completed]
-
-permissions:
-  actions: write
-  contents: read
-  issues: write
-  pull-requests: read
-  statuses: read
-
+permissions: { actions: write, contents: read, issues: write, pull-requests: read, statuses: read }
 jobs:
   recover:
     name: Recover
-    if: >
-      contains(fromJson('["failure","cancelled","timed_out"]'), github.event.workflow_run.conclusion)
+    if: contains(fromJson('["failure","cancelled","timed_out"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Inspect Run
-        id: inspect
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_URL: ${{ github.event.workflow_run.html_url }}
-          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          REPO: ${{ github.repository }}
+      - name: Inspect & Dispatch Recovery
+        env: { GH_TOKEN: "${{ github.token }}", RUN_ID: "${{ github.event.workflow_run.id }}", RUN_URL: "${{ github.event.workflow_run.html_url }}", CONC: "${{ github.event.workflow_run.conclusion }}", REPO: "${{ github.repository }}" }
         run: |
           set -euo pipefail
-
-          WORKFLOW_NAME=$(jq -r '.workflow_run.name // empty' "$GITHUB_EVENT_PATH")
-          WORKFLOW_PATH=$(jq -r '.workflow_run.path // empty' "$GITHUB_EVENT_PATH")
-          if [ "$WORKFLOW_NAME" != "HeadGate" ] && [ "$WORKFLOW_PATH" != ".github/workflows/headgate.yml" ]; then
-            echo "::notice::HeadGate recovery: workflow_run is $WORKFLOW_NAME ($WORKFLOW_PATH), not the HeadGate entry workflow; skipping"
-            echo "recover=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          PR_NUMBER=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")
-          HEAD_SHA=$(jq -r '.workflow_run.head_sha // empty' "$GITHUB_EVENT_PATH")
-          if [ -z "$PR_NUMBER" ] || [ -z "$HEAD_SHA" ]; then
-            echo "::notice::HeadGate recovery: failed $WORKFLOW_NAME run has no pull_request metadata; skipping"
-            echo "recover=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          JOB_COUNT=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --jq '.total_count // 0' 2>/dev/null || echo 0)
-          if [ "$JOB_COUNT" != "0" ]; then
-            echo "::notice::HeadGate recovery: run $RUN_ID failed after scheduling $JOB_COUNT job(s); normal HeadGate diagnostics apply"
-            echo "recover=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if gh api "repos/$REPO/commits/$HEAD_SHA/status" --jq '.statuses[]?.context' 2>/dev/null | grep -qx 'headgate/gate'; then
-            echo "::notice::HeadGate recovery: headgate/gate already exists for $HEAD_SHA; skipping fallback"
-            echo "recover=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          gh pr diff "$PR_NUMBER" --repo "$REPO" --name-only > /tmp/recovery_files.txt
-          if [ ! -s /tmp/recovery_files.txt ]; then
-            echo "::notice::HeadGate recovery: no changed files found for PR #$PR_NUMBER; skipping"
-            echo "recover=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          eligible=true
-          while IFS= read -r file; do
-            [ -z "$file" ] && continue
-            case "$file" in
-              .github/*|.headgate.yml|CLAUDE.md|docs/headgate-*.md) ;;
-              *) eligible=false ;;
-            esac
-          done < /tmp/recovery_files.txt
-
-          if [ "$eligible" != "true" ]; then
-            echo "::notice::HeadGate recovery: PR #$PR_NUMBER is not limited to temporary HeadGate migration files; skipping fallback"
-            echo "recover=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          echo "::warning::HeadGate recovery: inferred workflow-load failure for PR #$PR_NUMBER ($WORKFLOW_NAME at $WORKFLOW_PATH, run $RUN_ID concluded $CONCLUSION with zero jobs); dispatching base-branch HeadGate review"
-          {
-            echo "recover=true"
-            echo "pr_number=$PR_NUMBER"
-            echo "head_sha=$HEAD_SHA"
-            echo "reason=$WORKFLOW_NAME workflow_run $RUN_ID concluded $CONCLUSION before scheduling jobs"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Dispatch Review
-        if: steps.inspect.outputs.recover == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.inspect.outputs.pr_number }}
-          REASON: ${{ steps.inspect.outputs.reason }}
-          RUN_URL: ${{ github.event.workflow_run.html_url }}
-        run: |
-          set -euo pipefail
-
-          gh workflow run headgate.yml \
-            --repo "$REPO" \
-            --ref "${{ github.event.repository.default_branch }}" \
-            -f "pr_number=$PR_NUMBER" \
-            -f "recovery_reason=$REASON"
-
-          gh pr comment "$PR_NUMBER" --repo "$REPO" --body "HeadGate recovery inferred a workflow-load failure before jobs were scheduled and dispatched a base-branch HeadGate review. Failed run: $RUN_URL"
+          WN=$(jq -r '.workflow_run.name // empty' "$GITHUB_EVENT_PATH"); WP=$(jq -r '.workflow_run.path // empty' "$GITHUB_EVENT_PATH")
+          [ "$WN" = "HeadGate" ] || [ "$WP" = ".github/workflows/headgate.yml" ] || exit 0
+          PR=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH"); SHA=$(jq -r '.workflow_run.head_sha // empty' "$GITHUB_EVENT_PATH")
+          [ -n "$PR" ] && [ -n "$SHA" ] || exit 0
+          [ "$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --jq '.total_count // 0' 2>/dev/null || echo 0)" = "0" ] || exit 0
+          gh api "repos/$REPO/commits/$SHA/status" --jq '.statuses[]?.context' 2>/dev/null | grep -qx 'headgate/gate' && exit 0
+          fs=$(gh pr diff "$PR" --repo "$REPO" --name-only); [ -n "$fs" ] || exit 0
+          while IFS= read -r f; do [ -z "$f" ] && continue; case "$f" in .github/*|.headgate.yml|CLAUDE.md|docs/headgate-*.md) ;; *) exit 0 ;; esac; done <<< "$fs"
+          gh workflow run headgate.yml --repo "$REPO" --ref "${{ github.event.repository.default_branch }}" -f "pr_number=$PR" -f "recovery_reason=$WN run $RUN_ID $CONC before jobs"
+          gh pr comment "$PR" --repo "$REPO" --body "HeadGate recovery dispatched base-branch review after workflow-load failure ($RUN_URL)."

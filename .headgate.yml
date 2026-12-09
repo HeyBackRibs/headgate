@@ -1,33 +1,10 @@
-# HeadGate Code Review Configuration
-# See: https://github.com/HeyBackRibs/headgate
-
-# Default model provider for fast/budgeted reviews (xai | anthropic | openai-compatible)
-# Override per-environment or via HEADGATE_PROVIDER; defaults to xai when XAI_API_KEY is
-# configured or anthropic otherwise.
 provider: xai
-
-# Generated build artifacts to exclude (appended to workflow defaults)
 exclude_patterns: "tools/headgatectl/target/**"
-
 review_focus: |
-  Policy-aware PR review runtime built with a deterministic Rust CLI (tools/headgatectl/),
-  zero-dependency Node.js automation scripts (.github/headgate/scripts/, scripts/),
-  and reusable GitHub Actions workflows (.github/workflows/).
-  - Rust decision engines (budget, preflight, evaluate_gate, finding_registry, reconcile, parity)
-    in tools/headgatectl/src/
-  - Fast multi-provider review runner, ledger parser, and gh PATH-shim submission guard
-    in .github/headgate/scripts/
-  - Reusable CI orchestration and composite actions in .github/workflows/ and .github/actions/
-  - Golden behavioral fixtures in .github/headgate/tests/golden/
-
+  Rust control plane (tools/headgatectl/), Node review runner (.github/headgate/scripts/run-fast-review.js), reusable workflows (.github/workflows/).
 additional_rules: |
-  - Gate and submission logic MUST fail closed on missing, unreadable, or contradictory state
-  - Policy (.headgate.yml) and risk classifiers MUST be read from the PR base branch, never head
-  - Never introduce secrets.ACCESS_TOKEN or broad PAT fallbacks in HeadGate runtime workflows
-  - Changes to deterministic Rust workflow engines MUST maintain parity with golden fixtures
-  - Governance paths (.github/**, .headgate.yml, CODEOWNERS) are force-classified R3 for human review
-
-# Feature-family toggles for HeadGate review capabilities.
+  - Fail closed on missing, unreadable, or contradictory gate/ledger state; load .headgate.yml and classifiers from base branch
+  - Governance paths (.github/**, .headgate.yml, CODEOWNERS, go.mod) force R3; never use ACCESS_TOKEN; preserve parity fixtures
 features:
   security: required
   correctness: on
@@ -37,17 +14,8 @@ features:
   repo_context: on
   suggestions: safe_only
   exhaustive_ledger: on
-
-# Auto-approval opt-in
-# When enabled, the central HeadGate review workflow mirrors HeadGate's verdict
-# via github-actions[bot] and writes the headgate/gate commit status for branch
-# protection. Repos without this block, or with enabled=false, get HeadGate
-# review comments only.
 auto-approval:
   enabled: true
-
-  # Cost controls for HeadGate self-correction loops. Read from the base branch
-  # so PRs cannot raise their own review budget.
   loop-controls:
     synchronize-review:
       enabled: false
@@ -55,19 +23,11 @@ auto-approval:
       enabled: true
       max-rounds-per-pr: 3
       debounce-minutes: 10
-
-  # R0 PRs (docs, lockfiles, and generated files) auto-merge once branch
-  # protection checks pass. Governance files (.github/**, .headgate.yml,
-  # CODEOWNERS, go.mod) are hardcoded to R3 and never auto-merge.
   auto-merge:
     enabled: true
-    strategy: squash   # squash | merge | rebase
+    strategy: squash
     tiers: [R0]
-
-  # Tiers where HeadGate's APPROVE is mirrored as github-actions[bot] APPROVE.
   auto-approve:
     tiers: [R0, R1, R2]
-
-  # Tiers that always require explicit human review.
   human-review:
     tiers: [R3]
