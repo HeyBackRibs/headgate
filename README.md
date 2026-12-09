@@ -17,12 +17,13 @@ Benchmarked on 2-core 2.30 GHz Linux (10-run median) against `main` (`32,954` LO
 | Behavioral fixture parity (`headgatectl parity --fixtures ...`) | `194.90 ms` | **`3.84 ms`** (`run-fixtures.sh`: `14.00 ms`) | **50.8x faster** |
 | Single-file preflight (`headgatectl preflight --path .../main.rs`) | `77.30 ms` | **`3.17 ms`** (`make demo-preflight`: `9.87 ms`) | **24.4x faster** |
 | 500-file Go preflight (~90.5k LOC clean / ~92.5k LOC func-heavy) | — | **`16.00 ms`** (`11.50 ms` inner) / **`20.63 ms`** (`16.00 ms` inner) | Single-pass bitflags |
-| Tracked codebase size (excl. `Cargo.lock`) | `32,954` lines / `161` files | **`9,650` lines** (`109` files) | **70.7% smaller** |
+| Tracked codebase size (excl. `Cargo.lock`) | `32,954` lines / `161` files | **`9,798` lines** (`111` files) | **70.3% smaller** |
 
 ## Quickstart
 
 ```bash
 make headgatectl-build && make test-all                              # Build release CLI & run 30 Rust + 8 Node tests
+make bench                                                           # Run 10-iteration reproducible benchmark suite
 node scripts/headgate-local-review.js --sample --dry-run --json      # Zero-key dry-run demo (<10 ms review engine)
 XAI_API_KEY=... node scripts/headgate-local-review.js --provider xai # Live review via xAI Grok (/v1/responses, store:false)
 ```
@@ -54,7 +55,7 @@ Precedence: CLI `--provider` > `HEADGATE_PROVIDER` > base `.headgate.yml` `provi
 ## `headgatectl` CLI & 21 Go Preflight Rules
 
 - **Commands:** `prepare`, `budget-plan`, `gate apply`, `preflight`, `build-context`, `evaluate-gate`, `cleanup-stale-reviews`, `reconcile`, `check-runtime-deps`, `parity`, `gh-guard`, `submit-review`, `submit-preflight`, `ensure-review`, `ledger`, `recover-review`, `record-security-pass`, `prepare-git-refs`, `test-wiring`, `review`.
-- **Single-pass parallel Go preflight** ([`preflight_rules.rs`](tools/headgatectl/src/preflight_rules.rs)): runs before LLM calls to flag critical issues deterministically.
+- **Prebuilt binaries & parallel Go preflight** ([`headgate-runtime`](.github/actions/headgate-runtime/action.yml), [`preflight_rules.rs`](tools/headgatectl/src/preflight_rules.rs)): fetches SHA256-verified static Linux musl binaries (`x86_64` / `aarch64`, with `cargo build` fallback) and runs 21 Go rules before LLM calls.
 
 <details>
 <summary>21 Go Preflight Rules (Security, Reliability, Concurrency, HTTP & Maintainability)</summary>

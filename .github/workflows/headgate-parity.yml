@@ -1,7 +1,7 @@
 name: "HeadGate Parity"
 on:
   push: { branches: [main] }
-  pull_request: { paths: [".github/headgate/**", ".github/workflows/headgate-parity.yml", ".github/workflows/headgatectl-rust.yml", "tools/headgatectl/**", "Makefile"] }
+  pull_request: { branches: [main] }
   workflow_dispatch:
 permissions: { contents: read }
 jobs:
