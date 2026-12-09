@@ -1,17 +1,9 @@
 name: HeadGate Feedback
-
 on:
-  pull_request_review_comment:
-    types: [created]
-
+  pull_request_review_comment: { types: [created] }
 jobs:
   feedback:
     name: Feedback
     uses: HeyBackRibs/headgate/.github/workflows/feedback.yml@main
-    permissions:
-      actions: read
-      contents: read
-      issues: write
-      pull-requests: write
-      id-token: write
+    permissions: { contents: read, pull-requests: write, id-token: write }
     secrets: inherit

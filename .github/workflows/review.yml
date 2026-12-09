@@ -1,42 +1,18 @@
 name: HeadGate Reusable Review
-
 on:
   workflow_call:
     inputs:
-      pr_number:
-        description: "Pull request number to review from the base-branch recovery path"
-        required: false
-        type: string
-      recovery_reason:
-        description: "Diagnostic reason for recovery dispatch"
-        required: false
-        type: string
-      review_mode:
-        description: "HeadGate budget mode"
-        required: false
-        default: "gate"
-        type: string
-      provider:
-        description: "Model provider override (xai, anthropic, or openai-compatible)"
-        required: false
-        default: ""
-        type: string
+      pr_number: { required: false, type: string }
+      recovery_reason: { required: false, type: string }
+      review_mode: { required: false, default: "gate", type: string }
+      provider: { required: false, default: "", type: string }
     secrets:
-      HEADGATE_APP_ID:
-        required: true
-      HEADGATE_APP_PRIVATE_KEY:
-        required: true
-      HEADGATE_ANTHROPIC_API_KEY:
-        required: false
-      HEADGATE_XAI_API_KEY:
-        description: "xAI API key for Grok review models (grok-4.3 / grok-4.7)"
-        required: false
-      HEADGATE_OPENAI_API_KEY:
-        description: "OpenAI-compatible API key when provider=openai-compatible"
-        required: false
-      HEADGATE_DD_API_KEY:
-        description: "Datadog API key for non-blocking review telemetry (optional; absent = telemetry no-op)"
-        required: false
+      HEADGATE_APP_ID: { required: true }
+      HEADGATE_APP_PRIVATE_KEY: { required: true }
+      HEADGATE_ANTHROPIC_API_KEY: { required: false }
+      HEADGATE_XAI_API_KEY: { required: false }
+      HEADGATE_OPENAI_API_KEY: { required: false }
+      HEADGATE_DD_API_KEY: { required: false }
 
 concurrency:
   group: headgate-reusable-${{ github.repository }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number || github.run_id }}
@@ -45,22 +21,9 @@ concurrency:
 jobs:
   headgate:
     name: HeadGate
-    if: >
-      (
-        github.event_name == 'pull_request' &&
-        github.event.pull_request.draft != true
-      ) ||
-      github.event_name == 'workflow_dispatch' || (
-        github.event_name == 'issue_comment' &&
-        github.event.issue.pull_request && (
-          contains(github.event.comment.body, '/headgate review') ||
-          contains(github.event.comment.body, '@headgate')
-        )
-      )
+    if: (github.event_name == 'pull_request' && github.event.pull_request.draft != true) || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request && (contains(github.event.comment.body, '/headgate review') || contains(github.event.comment.body, '@headgate')))
     runs-on: ubuntu-latest
     timeout-minutes: 95
-    # Exported for the non-blocking telemetry job. Best-effort: a cancelled/timed-out job may not
-    # evaluate these; the telemetry job treats missing values as "unknown"/0.
     outputs:
       started_at: ${{ steps.clock.outputs.started_at }}
       pr_number: ${{ steps.prepare.outputs.pr_number }}
@@ -77,215 +40,82 @@ jobs:
       fast_outcome: ${{ steps.fast-route.outcome }}
       deep_outcome: ${{ steps.deep-route.outcome }}
       security_outcome: ${{ steps.prepare.outputs.security_dedup_reason == 'content_gated' && 'content_gated' || (steps.prepare.outputs.security_dedup_reason == 'hash_match' && 'dedup_skipped' || steps.security-review.outcome) }}
-    permissions:
-      actions: read
-      contents: read
-      issues: write
-      pull-requests: write
-      statuses: write
-      id-token: write
+    permissions: { actions: read, contents: read, issues: write, pull-requests: write, statuses: write, id-token: write }
     steps:
-      - name: Checkout
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          fetch-depth: 0
-
-      - name: Clock
-        id: clock
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with: { fetch-depth: 0 }
+      - id: clock
         run: echo "started_at=$(date +%s)" >> "$GITHUB_OUTPUT"
-
       - name: HeadGate Auth
         id: headgate-auth
         uses: HeyBackRibs/headgate/.github/actions/headgate-auth@main
-        with:
-          app_id: ${{ secrets.HEADGATE_APP_ID }}
-          app_private_key: ${{ secrets.HEADGATE_APP_PRIVATE_KEY }}
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-
+        with: { app_id: "${{ secrets.HEADGATE_APP_ID }}", app_private_key: "${{ secrets.HEADGATE_APP_PRIVATE_KEY }}" }
       - name: HeadGate Runtime
         id: headgate-runtime
         uses: HeyBackRibs/headgate/.github/actions/headgate-runtime@main
 
-      - name: Context
+      - name: Prepare
         id: prepare
-        run: cargo run --quiet --manifest-path "$HEADGATE_RUNTIME/tools/headgatectl/Cargo.toml" -- prepare
+        run: headgatectl prepare
         env:
-          HEADGATE_RUNTIME: ${{ steps.headgate-runtime.outputs.path }}
           GH_TOKEN: ${{ steps.headgate-auth.outputs.token }}
+          INPUT_PR_NUMBER: ${{ inputs.pr_number }}
+          INPUT_REVIEW_MODE: ${{ inputs.review_mode }}
+          INPUT_PROVIDER: ${{ inputs.provider }}
+          RECOVERY_REASON: ${{ inputs.recovery_reason }}
           EVENT_NAME: ${{ github.event_name }}
-          EVENT_ACTION: ${{ github.event.action }}
           EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
           EVENT_ISSUE_NUMBER: ${{ github.event.issue.number }}
           EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          INPUT_PR_NUMBER: ${{ inputs.pr_number }}
-          INPUT_REVIEW_MODE: ${{ inputs.review_mode }}
-          INPUT_PROVIDER: ${{ inputs.provider }}
+          EVENT_PR_TITLE: ${{ github.event.pull_request.title }}
+          EVENT_PR_BODY: ${{ github.event.pull_request.body }}
+          EVENT_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          EVENT_PR_BASE: ${{ github.event.pull_request.base.ref }}
           HAS_XAI_KEY: ${{ secrets.HEADGATE_XAI_API_KEY != '' }}
           HAS_ANTHROPIC_KEY: ${{ secrets.HEADGATE_ANTHROPIC_API_KEY != '' }}
           HAS_OPENAI_KEY: ${{ secrets.HEADGATE_OPENAI_API_KEY != '' }}
-          RECOVERY_REASON: ${{ inputs.recovery_reason }}
-          EVENT_PR_TITLE: ${{ github.event.pull_request.title }}
-          EVENT_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          EVENT_PR_BASE: ${{ github.event.pull_request.base.ref }}
 
       - name: Risk Label
         if: steps.prepare.outputs.opt_in == 'true' && steps.prepare.outputs.risk_tier != 'unclassified'
+        env: { GH_TOKEN: "${{ steps.headgate-auth.outputs.token }}", PR: "${{ steps.prepare.outputs.pr_number }}", TIER: "${{ steps.prepare.outputs.risk_tier }}" }
         run: |
-          for tier in R0 R1 R2 R3; do
-            if [ "risk:$tier" != "risk:$RISK_TIER" ]; then
-              gh pr edit "$PR_NUMBER" --remove-label "risk:$tier" >/dev/null 2>&1 || true
-            fi
-          done
-          gh pr edit "$PR_NUMBER" \
-            --add-label "risk:$RISK_TIER" \
-            || echo "::warning::Failed to apply risk label (token may lack label permissions)"
-        env:
-          GH_TOKEN: ${{ steps.headgate-auth.outputs.token }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          RISK_TIER: ${{ steps.prepare.outputs.risk_tier }}
-
-      - name: Log Skip
-        if: steps.prepare.outputs.should_review == 'false'
-        run: |
-          echo "::notice::HeadGate: All changed files matched exclusion patterns. Skipping review."
-          echo "## HeadGate: Skipped" >> "$GITHUB_STEP_SUMMARY"
-          echo "All changed files matched exclusion patterns (generated code, lock files, etc.). No review needed." >> "$GITHUB_STEP_SUMMARY"
+          for t in R0 R1 R2 R3; do [ "$t" != "$TIER" ] && gh pr edit "$PR" --remove-label "risk:$t" >/dev/null 2>&1 || true; done
+          gh pr edit "$PR" --add-label "risk:$TIER" || echo "::warning::Failed to apply risk label"
 
       - name: Submit Preflight Review
         id: preflight
         if: steps.prepare.outputs.should_review == 'true' && steps.prepare.outputs.budget_mode != 'gate-replay'
-        run: node "$HEADGATE_RUNTIME/.github/headgate/scripts/submit-preflight-review.js"
-        env:
-          HEADGATE_RUNTIME: ${{ steps.headgate-runtime.outputs.path }}
-          GH_TOKEN: ${{ steps.headgate-auth.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-          RISK_TIER: ${{ steps.prepare.outputs.risk_tier }}
-          PREFLIGHT_FILE: ${{ runner.temp }}/headgate-context/headgate_preflight.json
+        run: headgatectl submit-preflight
+        env: { GH_TOKEN: "${{ steps.headgate-auth.outputs.token }}", PR_NUMBER: "${{ steps.prepare.outputs.pr_number }}", HEAD_SHA: "${{ steps.prepare.outputs.head_sha }}", RISK_TIER: "${{ steps.prepare.outputs.risk_tier }}", PREFLIGHT_FILE: "${{ runner.temp }}/headgate-context/headgate_preflight.json" }
 
       - name: Checkout Review Head
         if: steps.prepare.outputs.should_review == 'true' && steps.prepare.outputs.budget_mode != 'gate-replay' && steps.preflight.outputs.has_blocking != 'true'
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          ref: ${{ steps.prepare.outputs.head_sha }}
-          fetch-depth: 0
+        with: { ref: "${{ steps.prepare.outputs.head_sha }}", fetch-depth: 0 }
 
-      - name: Prepare Review Git Refs
+      - name: Prepare Git Refs & Test Wiring
         if: steps.prepare.outputs.should_review == 'true' && steps.prepare.outputs.budget_mode != 'gate-replay' && steps.preflight.outputs.has_blocking != 'true'
-        run: node "$HEADGATE_RUNTIME/.github/headgate/scripts/prepare-review-git-refs.js"
-        env:
-          HEADGATE_RUNTIME: ${{ steps.headgate-runtime.outputs.path }}
-          GH_TOKEN: ${{ steps.headgate-auth.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-
-# TEST WIRING + CONDITIONAL LENSES (slice 3): runs against the REVIEW HEAD checkout (prepare runs
-# before the head checkout, so it cannot do this). Appends '### Test Wiring' + diff-matched lens
-# sections to the persisted context; writes headgate_test_wiring.json for the ledger merge. The
-# script never exits non-zero (check-failed is recorded instead) — enrichment, not a gate.
-      - name: Test Wiring
-        if: steps.prepare.outputs.should_review == 'true' && steps.prepare.outputs.budget_mode != 'gate-replay' && steps.preflight.outputs.has_blocking != 'true'
-        # Bootstrap guard: the runtime checkout can predate this script (the PR that introduces
-        # it, or a consumer mid-rollout) — skip gracefully instead of failing the review.
-        run: |
-          if [ -f "$HEADGATE_RUNTIME/.github/headgate/scripts/test-wiring.js" ]; then
-            node "$HEADGATE_RUNTIME/.github/headgate/scripts/test-wiring.js"
-          else
-            echo "::notice::HeadGate test wiring: script not present in this runtime (predates slice 3); skipping"
-          fi
-        env:
-          HEADGATE_RUNTIME: ${{ steps.headgate-runtime.outputs.path }}
-          GH_TOKEN: ${{ steps.headgate-auth.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CONTEXT_FILE: ${{ runner.temp }}/headgate-context/review_context.md
-          CONTEXT_DIR: ${{ runner.temp }}/headgate-context
-          TEST_WIRING_FILE: ${{ runner.temp }}/headgate-context/headgate_test_wiring.json
+        env: { GH_TOKEN: "${{ steps.headgate-auth.outputs.token }}", PR_NUMBER: "${{ steps.prepare.outputs.pr_number }}", HEAD_SHA: "${{ steps.prepare.outputs.head_sha }}", BASE_SHA: "${{ github.event.pull_request.base.sha }}", CONTEXT_FILE: "${{ runner.temp }}/headgate-context/review_context.md", CONTEXT_DIR: "${{ runner.temp }}/headgate-context", TEST_WIRING_FILE: "${{ runner.temp }}/headgate-context/headgate_test_wiring.json" }
+        run: headgatectl prepare-git-refs && headgatectl test-wiring
 
       - name: Main Setup
-        if: >
-          steps.prepare.outputs.should_review == 'true' &&
-          steps.preflight.outputs.has_blocking != 'true' && (
-            steps.prepare.outputs.complexity == 'trivial' ||
-            steps.prepare.outputs.complexity == 'fast-standard' ||
-            steps.prepare.outputs.complexity == 'standard' ||
-            steps.prepare.outputs.complexity == 'complex'
-          )
         id: main-setup
+        if: steps.prepare.outputs.should_review == 'true' && steps.preflight.outputs.has_blocking != 'true' && contains(fromJSON('["trivial","fast-standard","standard","complex"]'), steps.prepare.outputs.complexity)
         uses: HeyBackRibs/headgate/.github/actions/headgate-review-setup@main
-        with:
-          app_id: ${{ secrets.HEADGATE_APP_ID }}
-          app_private_key: ${{ secrets.HEADGATE_APP_PRIVATE_KEY }}
-          profile: ${{ steps.prepare.outputs.complexity == 'trivial' && 'basic' || 'full' }}
-          has_go: ${{ steps.prepare.outputs.has_go }}
-          has_frontend: ${{ steps.prepare.outputs.has_frontend }}
-          has_payment_paths: ${{ steps.prepare.outputs.has_payment_paths }}
-          has_security_files: ${{ steps.prepare.outputs.security_files != '0' }}
+        with: { app_id: "${{ secrets.HEADGATE_APP_ID }}", app_private_key: "${{ secrets.HEADGATE_APP_PRIVATE_KEY }}", profile: "${{ steps.prepare.outputs.complexity == 'trivial' && 'basic' || 'full' }}", has_go: "${{ steps.prepare.outputs.has_go }}", has_frontend: "${{ steps.prepare.outputs.has_frontend }}", has_payment_paths: "${{ steps.prepare.outputs.has_payment_paths }}", has_security_files: "${{ steps.prepare.outputs.security_files != '0' }}" }
 
-# ──────────────────────────────────────────────────────────────────────
-# FAST ROUTE: trivial + fast-standard complexities, plus all complexities
-# when using non-Anthropic providers (xai Grok, openai-compatible).
-# Runs run-fast-review.js directly (zero-dep multi-provider REST runner).
-# ──────────────────────────────────────────────────────────────────────
-
-      - name: Review
+      - name: Fast Review
         id: fast-route
-        if: >
-          steps.prepare.outputs.should_review == 'true' &&
-          steps.preflight.outputs.has_blocking != 'true' && (
-            steps.prepare.outputs.complexity == 'trivial' ||
-            steps.prepare.outputs.complexity == 'fast-standard' ||
-            (
-              steps.prepare.outputs.provider != 'anthropic' && (
-                steps.prepare.outputs.complexity == 'standard' ||
-                steps.prepare.outputs.complexity == 'complex'
-              )
-            )
-          )
+        if: steps.prepare.outputs.should_review == 'true' && steps.preflight.outputs.has_blocking != 'true' && (steps.prepare.outputs.complexity == 'trivial' || steps.prepare.outputs.complexity == 'fast-standard' || (steps.prepare.outputs.provider != 'anthropic' && (steps.prepare.outputs.complexity == 'standard' || steps.prepare.outputs.complexity == 'complex')))
         continue-on-error: true
         timeout-minutes: 10
         run: node "$HEADGATE_RUNTIME/.github/headgate/scripts/run-fast-review.js"
-        env:
-          HEADGATE_RUNTIME: ${{ steps.headgate-runtime.outputs.path }}
-          HEADGATE_PROVIDER: ${{ steps.prepare.outputs.provider }}
-          HEADGATE_MODEL: ${{ steps.prepare.outputs.model }}
-          XAI_API_KEY: ${{ secrets.HEADGATE_XAI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.HEADGATE_ANTHROPIC_API_KEY }}
-          ANTHROPIC_MODEL: ${{ steps.prepare.outputs.model }}
-          OPENAI_API_KEY: ${{ secrets.HEADGATE_OPENAI_API_KEY }}
-          GH_TOKEN: ${{ steps.main-setup.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-          RISK_TIER: ${{ steps.prepare.outputs.risk_tier }}
-          HEADGATE_FAST_MODEL_TIMEOUT_MS: "480000"
-          HEADGATE_FAST_LATENCY_SLO_MS: ${{ steps.prepare.outputs.latency_budget_seconds }}000
+        env: { HEADGATE_RUNTIME: "${{ steps.headgate-runtime.outputs.path }}", HEADGATE_PROVIDER: "${{ steps.prepare.outputs.provider }}", HEADGATE_MODEL: "${{ steps.prepare.outputs.model }}", XAI_API_KEY: "${{ secrets.HEADGATE_XAI_API_KEY }}", ANTHROPIC_API_KEY: "${{ secrets.HEADGATE_ANTHROPIC_API_KEY }}", ANTHROPIC_MODEL: "${{ steps.prepare.outputs.model }}", OPENAI_API_KEY: "${{ secrets.HEADGATE_OPENAI_API_KEY }}", GH_TOKEN: "${{ steps.main-setup.outputs.token }}", PR_NUMBER: "${{ steps.prepare.outputs.pr_number }}", HEAD_SHA: "${{ steps.prepare.outputs.head_sha }}", RISK_TIER: "${{ steps.prepare.outputs.risk_tier }}", HEADGATE_FAST_MODEL_TIMEOUT_MS: "480000", HEADGATE_FAST_LATENCY_SLO_MS: "${{ steps.prepare.outputs.latency_budget_seconds }}000" }
 
-# ──────────────────────────────────────────────────────────────────────
-# DEEP ROUTE: standard + complex complexities (Anthropic Claude Code).
-# Uses anthropics/claude-code-action with full tool access. Model and
-# turn count come from prepare/budget-plan; the prompt fragment loaded
-# (standard.md vs deep.md) is selected from the complexity output.
-# Timeout-minutes is the safety net (=complex's), not the model budget --
-# turn count and Sonnet pricing keep standard-route cost in check.
-# ──────────────────────────────────────────────────────────────────────
-
-      - name: Review
+      - name: Deep Review
         id: deep-route
-        if: >
-          steps.prepare.outputs.should_review == 'true' &&
-          steps.preflight.outputs.has_blocking != 'true' &&
-          steps.prepare.outputs.provider == 'anthropic' && (
-            steps.prepare.outputs.complexity == 'standard' ||
-            steps.prepare.outputs.complexity == 'complex'
-          )
+        if: steps.prepare.outputs.should_review == 'true' && steps.preflight.outputs.has_blocking != 'true' && steps.prepare.outputs.provider == 'anthropic' && (steps.prepare.outputs.complexity == 'standard' || steps.prepare.outputs.complexity == 'complex')
         continue-on-error: true
         timeout-minutes: 65
         uses: anthropics/claude-code-action@11ba60486e4aec9ddfeafcf4bb3f00b028ac2c16 # v1
@@ -294,104 +124,35 @@ jobs:
           github_token: ${{ steps.main-setup.outputs.token }}
           allowed_bots: "headgate-code-reviewer"
           prompt: |
-            You are HeadGate, a code review agent.
-
-            ## Review Metadata
-            - **PR:** #${{ steps.prepare.outputs.pr_number }} in ${{ github.repository }}
-            - **HEAD SHA:** ${{ steps.prepare.outputs.head_sha }}
-            - **Risk Tier:** ${{ steps.prepare.outputs.risk_tier }}
-            - **Complexity:** ${{ steps.prepare.outputs.complexity }}
-            - **Security-sensitive files:** ${{ steps.prepare.outputs.security_files }}
-            - **Resolved Features:** ${{ steps.prepare.outputs.resolved_features }}
-            - **Turn Budget:** ${{ steps.prepare.outputs.turns }} (HARD CAP — submit by turn N-3 or you lose the review)
-            - **Latency Budget:** ${{ steps.prepare.outputs.latency_budget_seconds }}s
-
-            Before reviewing, read these files in order:
-            1. `.github/headgate/prompts/common.md`
-            2. `${{ steps.prepare.outputs.complexity == 'complex' && '.github/headgate/prompts/deep.md' || '.github/headgate/prompts/standard.md' }}`
-            3. `.claude/rules/budget-management.md`
-            4. `review_context.md`
-
-            Follow the prompt fragments and the explicit review context. Submit
-            exactly one guarded Pull Request Review (per review-protocol.md)
-            BEFORE turn N-3. Reaching the turn cap without submitting means the
-            PR gets no review at all.
-          claude_args: '--model ${{ steps.prepare.outputs.model }} --max-turns ${{ steps.prepare.outputs.turns }} --allowedTools "Read,Write,Glob,Grep,Bash(gh api:*),Bash(printf:*),Bash(python3:*),Bash(node:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git diff:*)"'
+            HeadGate PR #${{ steps.prepare.outputs.pr_number }} (${{ github.repository }} @ ${{ steps.prepare.outputs.head_sha }}).
+            Risk=${{ steps.prepare.outputs.risk_tier }} Complexity=${{ steps.prepare.outputs.complexity }} Security=${{ steps.prepare.outputs.security_files }} Features=${{ steps.prepare.outputs.resolved_features }} TurnBudget=${{ steps.prepare.outputs.turns }}.
+            Read in order: `.github/headgate/prompts/common.md`, `${{ steps.prepare.outputs.complexity == 'complex' && '.github/headgate/prompts/deep.md' || '.github/headgate/prompts/standard.md' }}`, `.claude/rules/budget-management.md`, `review_context.md`.
+            Submit one guarded review BEFORE turn N-3 (`headgatectl submit-review` or `gh api ... --input -`).
+          claude_args: '--model ${{ steps.prepare.outputs.model }} --max-turns ${{ steps.prepare.outputs.turns }} --allowedTools "Read,Write,Glob,Grep,Bash(gh api:*),Bash(printf:*),Bash(headgatectl submit-review:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git diff:*)"'
           show_full_output: "true"
-        env:
-          GH_TOKEN: ${{ steps.main-setup.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-          RISK_TIER: ${{ steps.prepare.outputs.risk_tier }}
-
-# ──────────────────────────────────────────────────────────────────────
-# RECOVER MAIN REVIEW: Single recovery pass for whichever main route ran.
-# fast-route and deep-route are mutually exclusive via complexity so at
-# most one execution_file is set. The `||` chain picks the live one.
-# fast-route is run-fast-review.js (no claude-code-action
-# execution_file output) so its branch is a no-op; kept for symmetry.
-# ──────────────────────────────────────────────────────────────────────
+        env: { GH_TOKEN: "${{ steps.main-setup.outputs.token }}", PR_NUMBER: "${{ steps.prepare.outputs.pr_number }}", HEAD_SHA: "${{ steps.prepare.outputs.head_sha }}", RISK_TIER: "${{ steps.prepare.outputs.risk_tier }}" }
 
       - name: Recover Main Review
-        if: >
-          always() && (
-            steps.fast-route.outcome == 'failure' ||
-            steps.deep-route.outcome == 'failure'
-          )
+        if: always() && (steps.fast-route.outcome == 'failure' || steps.deep-route.outcome == 'failure')
         continue-on-error: true
-        run: node "$HEADGATE_RUNTIME/.github/headgate/scripts/recover-review-from-execution.js"
-        env:
-          HEADGATE_RUNTIME: ${{ steps.headgate-runtime.outputs.path }}
-          GH_TOKEN: ${{ steps.main-setup.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-          RISK_TIER: ${{ steps.prepare.outputs.risk_tier }}
-          CLAUDE_EXECUTION_FILE: ${{ steps.fast-route.outputs.execution_file || steps.deep-route.outputs.execution_file }}
+        run: headgatectl recover-review
+        env: { GH_TOKEN: "${{ steps.main-setup.outputs.token }}", PR_NUMBER: "${{ steps.prepare.outputs.pr_number }}", HEAD_SHA: "${{ steps.prepare.outputs.head_sha }}", RISK_TIER: "${{ steps.prepare.outputs.risk_tier }}", CLAUDE_EXECUTION_FILE: "${{ steps.fast-route.outputs.execution_file || steps.deep-route.outputs.execution_file }}" }
 
-
-# ──────────────────────────────────────────────────────────────────────
-# SECURITY REVIEW: Independent security-focused pass (Anthropic deep agent)
-# Triggered when the prepare job detects security-sensitive files.
-# ──────────────────────────────────────────────────────────────────────
-
-      - name: Setup
-        if: ${{ steps.prepare.outputs.should_review == 'true' && steps.prepare.outputs.budget_mode != 'gate-replay' && steps.preflight.outputs.has_blocking != 'true' && steps.prepare.outputs.security_files != '0' && steps.prepare.outputs.security_pass_dedup != 'skip' && steps.prepare.outputs.provider == 'anthropic' }}
+      - name: Security Setup & Precount
         id: security-setup
+        if: steps.prepare.outputs.should_review == 'true' && steps.prepare.outputs.budget_mode != 'gate-replay' && steps.preflight.outputs.has_blocking != 'true' && steps.prepare.outputs.security_files != '0' && steps.prepare.outputs.security_pass_dedup != 'skip' && steps.prepare.outputs.provider == 'anthropic'
         uses: HeyBackRibs/headgate/.github/actions/headgate-review-setup@main
-        with:
-          app_id: ${{ secrets.HEADGATE_APP_ID }}
-          app_private_key: ${{ secrets.HEADGATE_APP_PRIVATE_KEY }}
-          profile: security
-
-      - name: Security Precount
-        id: security-precount
-        if: ${{ steps.prepare.outputs.should_review == 'true' && steps.prepare.outputs.budget_mode != 'gate-replay' && steps.preflight.outputs.has_blocking != 'true' && steps.prepare.outputs.security_files != '0' && steps.prepare.outputs.security_pass_dedup != 'skip' && steps.prepare.outputs.provider == 'anthropic' }}
+        with: { app_id: "${{ secrets.HEADGATE_APP_ID }}", app_private_key: "${{ secrets.HEADGATE_APP_PRIVATE_KEY }}", profile: security }
+      - id: security-precount
+        if: steps.security-setup.outcome == 'success'
         continue-on-error: true
+        env: { GH_TOKEN: "${{ steps.security-setup.outputs.token }}", PR: "${{ steps.prepare.outputs.pr_number }}", HEAD: "${{ steps.prepare.outputs.head_sha }}" }
         run: |
-          set -uo pipefail
-          # --paginate emits one JSON array PER PAGE; --slurp wraps them into one array of
-          # arrays so jq runs ONCE (a bare --jq would emit one count per page -> a multiline
-          # value that malforms GITHUB_OUTPUT on >100-review PRs). NEW-1: gh REJECTS
-          # --slurp combined with --jq ("the --slurp option is not supported with --jq or
-          # --template", exit 1) — so slurp WITHOUT --jq and pipe to standalone jq.
-          # Flatten with .[][] — same multi-page precedent as generate-findings-ledger.js:639-640.
-          count=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" --paginate --slurp 2>/dev/null | jq -r '[ .[][] | select(.user.login == "headgate-code-reviewer[bot]" and .commit_id == env.HEAD_SHA) ] | length') || count=unavailable
-          [ -z "$count" ] && count=unavailable
-          if [ "$count" = "unavailable" ]; then
-            echo "::warning::HeadGate security-pass dedup: review pre-count unavailable; completed pass will not be recorded (next identical run re-runs the pass)."
-          fi
-          echo "count=$count" >> "$GITHUB_OUTPUT"
-        env:
-          GH_TOKEN: ${{ steps.security-setup.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-
-      - name: Review
+          c=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --paginate --slurp 2>/dev/null | jq -r '[.[][]|select(.user.login=="headgate-code-reviewer[bot]" and .commit_id==env.HEAD)]|length') || c=unavailable
+          echo "count=${c:-unavailable}" >> "$GITHUB_OUTPUT"
+      - name: Security Review
         id: security-review
-        if: ${{ steps.prepare.outputs.should_review == 'true' && steps.prepare.outputs.budget_mode != 'gate-replay' && steps.preflight.outputs.has_blocking != 'true' && steps.prepare.outputs.security_files != '0' && steps.prepare.outputs.security_pass_dedup != 'skip' && steps.prepare.outputs.provider == 'anthropic' }}
+        if: steps.security-setup.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 20
         uses: anthropics/claude-code-action@11ba60486e4aec9ddfeafcf4bb3f00b028ac2c16 # v1
@@ -399,248 +160,57 @@ jobs:
           anthropic_api_key: ${{ secrets.HEADGATE_ANTHROPIC_API_KEY }}
           github_token: ${{ steps.security-setup.outputs.token }}
           allowed_bots: "headgate-code-reviewer"
-          prompt: |
-            You are the HeadGate security reviewer. This pass is focused
-            exclusively on security.
-
-            ## Review Metadata
-            - **PR:** #${{ steps.prepare.outputs.pr_number }} in ${{ github.repository }}
-            - **HEAD SHA:** ${{ steps.prepare.outputs.head_sha }}
-            - **Risk Tier:** ${{ steps.prepare.outputs.risk_tier }}
-            - **Resolved Features:** ${{ steps.prepare.outputs.resolved_features }}
-
-            Before reviewing, read these files in order:
-            1. `.github/headgate/prompts/common.md`
-            2. `.github/headgate/prompts/security.md`
-            3. `review_context.md`
-
-            Follow the prompt fragments and the explicit review context. Submit
-            exactly one guarded Pull Request Review (per review-protocol.md).
-          claude_args: '--model claude-opus-4-6 --max-turns 50 --allowedTools "Read,Write,Glob,Grep,Bash(gh api:*),Bash(printf:*),Bash(python3:*),Bash(node:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*)"'
+          prompt: "Security pass on PR #${{ steps.prepare.outputs.pr_number }} (${{ github.repository }} @ ${{ steps.prepare.outputs.head_sha }}), Tier=${{ steps.prepare.outputs.risk_tier }}, Features=${{ steps.prepare.outputs.resolved_features }}. Read `.github/headgate/prompts/common.md`, `.github/headgate/prompts/security.md`, `review_context.md`; submit one guarded review."
+          claude_args: '--model claude-opus-4-6 --max-turns 50 --allowedTools "Read,Write,Glob,Grep,Bash(gh api:*),Bash(printf:*),Bash(headgatectl submit-review:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*)"'
           show_full_output: "true"
-        env:
-          GH_TOKEN: ${{ steps.security-setup.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-          RISK_TIER: ${{ steps.prepare.outputs.risk_tier }}
-
-      - name: Recover Security Review
-        if: ${{ always() && steps.security-review.outcome == 'failure' }}
+        env: { GH_TOKEN: "${{ steps.security-setup.outputs.token }}", PR_NUMBER: "${{ steps.prepare.outputs.pr_number }}", HEAD_SHA: "${{ steps.prepare.outputs.head_sha }}", RISK_TIER: "${{ steps.prepare.outputs.risk_tier }}" }
+      - name: Recover & Record Security Pass
+        if: always() && (steps.security-review.outcome == 'failure' || (steps.security-review.outcome == 'success' && steps.prepare.outputs.security_diff_hash != '' && steps.security-precount.outputs.count != 'unavailable'))
         continue-on-error: true
-        run: node "$HEADGATE_RUNTIME/.github/headgate/scripts/recover-review-from-execution.js"
-        env:
-          HEADGATE_RUNTIME: ${{ steps.headgate-runtime.outputs.path }}
-          GH_TOKEN: ${{ steps.security-setup.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-          RISK_TIER: ${{ steps.prepare.outputs.risk_tier }}
-          CLAUDE_EXECUTION_FILE: ${{ steps.security-review.outputs.execution_file }}
-
-      - name: Record Security Pass
-        id: record-security-pass
-        if: ${{ steps.security-review.outcome == 'success' && steps.prepare.outputs.security_diff_hash != '' && steps.security-precount.outputs.count != 'unavailable' }}
-        continue-on-error: true
-        run: node "$HEADGATE_RUNTIME/.github/headgate/scripts/record-security-pass.js"
-        env:
-          HEADGATE_RUNTIME: ${{ steps.headgate-runtime.outputs.path }}
-          GH_TOKEN: ${{ steps.security-setup.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          SECURITY_DIFF_HASH: ${{ steps.prepare.outputs.security_diff_hash }}
-          PRECOUNT: ${{ steps.security-precount.outputs.count }}
-          RUN_ID: ${{ github.run_id }}
-
-# ──────────────────────────────────────────────────────────────────────
-# GATE: Merge gate based on review verdict
-#
-# Sets a commit status (headgate/gate) that branch protection can require.
-# Passes when HeadGate approves (R0-R2) or when no review is needed.
-# Fails when HeadGate requests changes or only comments (R3).
-# A separate workflow (headgate-human-gate.yml) updates this status
-# when a human approves, unblocking R3 PRs.
-# ──────────────────────────────────────────────────────────────────────
+        env: { GH_TOKEN: "${{ steps.security-setup.outputs.token }}", PR_NUMBER: "${{ steps.prepare.outputs.pr_number }}", HEAD_SHA: "${{ steps.prepare.outputs.head_sha }}", RISK_TIER: "${{ steps.prepare.outputs.risk_tier }}", CLAUDE_EXECUTION_FILE: "${{ steps.security-review.outputs.execution_file }}", BASE_SHA: "${{ github.event.pull_request.base.sha }}", SECURITY_DIFF_HASH: "${{ steps.prepare.outputs.security_diff_hash }}", PRECOUNT: "${{ steps.security-precount.outputs.count }}", RUN_ID: "${{ github.run_id }}" }
+        run: |
+          [ "${{ steps.security-review.outcome }}" = "failure" ] && headgatectl recover-review || true
+          [ "${{ steps.security-review.outcome }}" = "success" ] && headgatectl record-security-pass || true
 
       - name: Checkout Ledger Head
         if: always() && steps.prepare.outputs.should_review == 'true'
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          ref: ${{ steps.prepare.outputs.head_sha }}
-
-      - name: Fallback HeadGate Auth
-        id: fallback-headgate-auth
-        if: always() && steps.prepare.outputs.should_review == 'true'
+        with: { ref: "${{ steps.prepare.outputs.head_sha }}" }
+      - name: Refresh HeadGate Auth
+        id: post-auth
+        if: always() && steps.prepare.outcome == 'success'
         uses: HeyBackRibs/headgate/.github/actions/headgate-auth@main
-        with:
-          app_id: ${{ secrets.HEADGATE_APP_ID }}
-          app_private_key: ${{ secrets.HEADGATE_APP_PRIVATE_KEY }}
-
-      - name: Ensure Valid Review
-        if: always() && steps.prepare.outputs.should_review == 'true'
-        continue-on-error: true
-        run: node "$HEADGATE_RUNTIME/.github/headgate/scripts/ensure-valid-review.js"
-        env:
-          HEADGATE_RUNTIME: ${{ steps.headgate-runtime.outputs.path }}
-          GH_TOKEN: ${{ steps.fallback-headgate-auth.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-          PREFLIGHT_HAS_BLOCKING: ${{ steps.preflight.outputs.has_blocking }}
-
-      - name: Generate Ledger
+        with: { app_id: "${{ secrets.HEADGATE_APP_ID }}", app_private_key: "${{ secrets.HEADGATE_APP_PRIVATE_KEY }}" }
+      - name: Validate & Generate Ledger
         id: ledger
         if: always() && steps.prepare.outputs.should_review == 'true'
         continue-on-error: true
-        run: node "$HEADGATE_RUNTIME/.github/headgate/scripts/generate-findings-ledger.js"
-        env:
-          HEADGATE_RUNTIME: ${{ steps.headgate-runtime.outputs.path }}
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-          PREFLIGHT_HAS_BLOCKING: ${{ steps.preflight.outputs.has_blocking }}
-          TEST_WIRING_FILE: ${{ runner.temp }}/headgate-context/headgate_test_wiring.json
-          LEDGER_OUTPUT: headgate-findings-ledger.json
-          SUMMARY_OUTPUT: headgate-findings-ledger.md
-
-      - name: Write Ledger Summary
-        if: always() && steps.ledger.outcome == 'success'
-        run: cat headgate-findings-ledger.md >> "$GITHUB_STEP_SUMMARY"
-
+        env: { GH_TOKEN: "${{ steps.post-auth.outputs.token }}", PR_NUMBER: "${{ steps.prepare.outputs.pr_number }}", HEAD_SHA: "${{ steps.prepare.outputs.head_sha }}", PREFLIGHT_HAS_BLOCKING: "${{ steps.preflight.outputs.has_blocking }}", TEST_WIRING_FILE: "${{ runner.temp }}/headgate-context/headgate_test_wiring.json", LEDGER_OUTPUT: headgate-findings-ledger.json, SUMMARY_OUTPUT: headgate-findings-ledger.md }
+        run: headgatectl ensure-review && headgatectl ledger && cat headgate-findings-ledger.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload Ledger
         if: always() && steps.ledger.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: headgate-findings-ledger
-          path: headgate-findings-ledger.json
-          retention-days: 14
+        with: { name: headgate-findings-ledger, path: headgate-findings-ledger.json, retention-days: 14 }
 
-      - name: Refresh HeadGate Auth
-        id: post-review-headgate-auth
-        if: always() && steps.prepare.outcome == 'success'
-        uses: HeyBackRibs/headgate/.github/actions/headgate-auth@main
-        with:
-          app_id: ${{ secrets.HEADGATE_APP_ID }}
-          app_private_key: ${{ secrets.HEADGATE_APP_PRIVATE_KEY }}
-
-      - name: Resolve Threads
-        if: >
-          always() &&
-          steps.prepare.outputs.should_review == 'true' &&
-          (
-            steps.fast-route.outcome != 'skipped' ||
-            steps.deep-route.outcome != 'skipped' ||
-            steps.security-review.outcome != 'skipped' ||
-            steps.prepare.outputs.budget_mode == 'gate-replay'
-          )
+      - name: Reconcile Threads
+        if: always() && steps.prepare.outputs.should_review == 'true' && (steps.fast-route.outcome != 'skipped' || steps.deep-route.outcome != 'skipped' || steps.security-review.outcome != 'skipped' || steps.prepare.outputs.budget_mode == 'gate-replay')
         continue-on-error: true
-        run: cargo run --quiet --manifest-path "$HEADGATE_RUNTIME/tools/headgatectl/Cargo.toml" -- reconcile
-        env:
-          HEADGATE_RUNTIME: ${{ steps.headgate-runtime.outputs.path }}
-          GH_TOKEN: ${{ steps.post-review-headgate-auth.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
+        run: headgatectl reconcile
+        env: { GH_TOKEN: "${{ steps.post-auth.outputs.token }}", PR_NUMBER: "${{ steps.prepare.outputs.pr_number }}", HEAD_SHA: "${{ steps.prepare.outputs.head_sha }}" }
 
-      - name: Apply Gate
+      - name: Apply Gate & Finalize
         id: gate-decision
-        if: >
-          always() &&
-          steps.prepare.outcome == 'success' &&
-          (
-            steps.prepare.outputs.should_review != 'true' ||
-            steps.ledger.outcome == 'success'
-          )
+        if: always() && steps.prepare.outcome == 'success' && (steps.prepare.outputs.should_review != 'true' || steps.ledger.outcome == 'success')
         continue-on-error: true
-        run: cargo run --quiet --manifest-path "$HEADGATE_RUNTIME/tools/headgatectl/Cargo.toml" -- gate apply
-        env:
-          HEADGATE_RUNTIME: ${{ steps.headgate-runtime.outputs.path }}
-          GH_TOKEN: ${{ github.token }}
-          APP_TOKEN: ${{ steps.post-review-headgate-auth.outputs.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-          SHOULD_REVIEW: ${{ steps.prepare.outputs.should_review }}
-          OPT_IN: ${{ steps.prepare.outputs.opt_in }}
-          RISK_TIER: ${{ steps.prepare.outputs.risk_tier }}
-          AUTO_MERGE_ENABLED: ${{ steps.prepare.outputs.auto_merge_enabled }}
-          AUTO_MERGE_STRATEGY: ${{ steps.prepare.outputs.auto_merge_strategy }}
-          AUTO_MERGE_TIERS: ${{ steps.prepare.outputs.auto_merge_tiers }}
-          AUTO_APPROVE_TIERS: ${{ steps.prepare.outputs.auto_approve_tiers }}
-          HUMAN_REVIEW_TIERS: ${{ steps.prepare.outputs.human_review_tiers }}
+        run: headgatectl gate apply
+        env: { GH_TOKEN: "${{ github.token }}", APP_TOKEN: "${{ steps.post-auth.outputs.token }}", PR_NUMBER: "${{ steps.prepare.outputs.pr_number }}", HEAD_SHA: "${{ steps.prepare.outputs.head_sha }}", SHOULD_REVIEW: "${{ steps.prepare.outputs.should_review }}", OPT_IN: "${{ steps.prepare.outputs.opt_in }}", RISK_TIER: "${{ steps.prepare.outputs.risk_tier }}", AUTO_MERGE_ENABLED: "${{ steps.prepare.outputs.auto_merge_enabled }}", AUTO_MERGE_STRATEGY: "${{ steps.prepare.outputs.auto_merge_strategy }}", AUTO_MERGE_TIERS: "${{ steps.prepare.outputs.auto_merge_tiers }}", AUTO_APPROVE_TIERS: "${{ steps.prepare.outputs.auto_approve_tiers }}", HUMAN_REVIEW_TIERS: "${{ steps.prepare.outputs.human_review_tiers }}" }
 
-      - name: Check Approval
-        id: check-approval
-        if: >
-          always() &&
-          steps.prepare.outputs.should_review == 'true' &&
-          !startsWith(github.head_ref || '', 'hotfix')
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
-          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
-        with:
-          script: |
-            const gateFailed = '${{ steps.gate-decision.outcome }}' === 'failure' ||
-              '${{ steps.gate-decision.outputs.state }}' === 'failure';
-            if (gateFailed) {
-              core.warning('HeadGate review/gate failed — human review may be required');
-              core.setOutput('approved', 'false');
-              return;
-            }
-
-            const prNumber = Number(process.env.PR_NUMBER);
-            const { data: reviews } = await github.rest.pulls.listReviews({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: prNumber,
-            });
-            const headSha = process.env.HEAD_SHA;
-            const approved = reviews.some(
-              r => r.state === 'APPROVED' &&
-                   r.user.login === 'headgate-code-reviewer[bot]' &&
-                   r.commit_id === headSha
-            );
-            core.setOutput('approved', String(approved));
-
-      - name: Finalize HeadGate
+      - name: Finalize
         if: always()
         run: |
-          set -euo pipefail
-
-          if [ "${{ steps.prepare.outcome }}" != "success" ]; then
-            echo "::error::HeadGate prepare failed"
-            exit 1
-          fi
-
-          if [ "${{ steps.prepare.outputs.should_review }}" = "true" ] && [ "${{ steps.ledger.outcome }}" != "success" ]; then
-            echo "::error::HeadGate findings ledger did not complete successfully"
-            exit 1
-          fi
-
-          if [ "${{ steps.gate-decision.outcome }}" = "failure" ]; then
-            echo "::error::HeadGate gate application failed"
-            exit 1
-          fi
-
-          if [ "${{ steps.prepare.outputs.opt_in }}" = "true" ] && \
-             [ "${{ steps.prepare.outputs.should_review }}" = "true" ] && \
-             [ "${{ steps.gate-decision.outputs.state }}" != "success" ]; then
-            echo "::warning::HeadGate gate status is ${{ steps.gate-decision.outputs.state }}: ${{ steps.gate-decision.outputs.description }}"
-          fi
-
-          echo "::notice::HeadGate completed"
-
-# ──────────────────────────────────────────────────────────────────────
-# TELEMETRY: non-blocking per-review metrics (Datadog). Runs even when the
-# headgate job fails or hits its job-level timeout. MUST never gate anything:
-# nothing depends on this job, it is continue-on-error, and the emit script
-# exits 0 on every path. Branch protection keys off the headgate/gate commit
-# status, never this job.
-# ──────────────────────────────────────────────────────────────────────
+          [ "${{ steps.prepare.outcome }}" = "success" ] || { echo "::error::HeadGate prepare failed"; exit 1; }
+          [ "${{ steps.prepare.outputs.should_review }}" != "true" ] || [ "${{ steps.ledger.outcome }}" = "success" ] || { echo "::error::HeadGate findings ledger failed"; exit 1; }
+          [ "${{ steps.gate-decision.outcome }}" != "failure" ] || { echo "::error::HeadGate gate failed"; exit 1; }
 
   telemetry:
     name: Telemetry
@@ -649,15 +219,9 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 5
-    # contents:read is the MINIMUM for the runner to download the private headgate-telemetry
-    # action at "Set up job" (permissions:{} strips the token to Metadata:read and the codeload
-    # tarball fetch 404s — the job has been red since slice 6 because of this, not the missing
-    # DD secret). Still zero write scopes: the capability-reduction intent is preserved.
-    permissions:
-      contents: read
+    permissions: { contents: read }
     steps:
-      - name: Emit Review Telemetry
-        uses: HeyBackRibs/headgate/.github/actions/headgate-telemetry@main
+      - uses: HeyBackRibs/headgate/.github/actions/headgate-telemetry@main
         with:
           dd_api_key: ${{ secrets.HEADGATE_DD_API_KEY }}
           repo: ${{ github.repository }}

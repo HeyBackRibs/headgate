@@ -1,73 +1,26 @@
 name: HeadGate Telemetry
-description: >
-  Emit per-review HeadGate metrics to Datadog. Non-blocking by design: every failure path exits 0,
-  and without an API key the action is a no-op. Never use this action as a dependency of any
-  gating job.
-
+description: Emit per-review HeadGate metrics to Datadog (fail-open, non-blocking).
 inputs:
-  dd_api_key:
-    description: Datadog API key (optional; empty disables emission)
-    required: false
-    default: ""
-  dd_site:
-    description: Datadog site enum (datadoghq.com, datadoghq.eu, us3/us5/ap1.datadoghq.com, ddog-gov.com)
-    required: false
-    default: "datadoghq.com"
-  repo:
-    required: false
-    default: ""
-  pr_number:
-    required: false
-    default: ""
-  risk_tier:
-    required: false
-    default: ""
-  route:
-    required: false
-    default: ""
-  complexity:
-    required: false
-    default: ""
-  model:
-    required: false
-    default: ""
-  event_name:
-    required: false
-    default: ""
-  gate_state:
-    required: false
-    default: ""
-  job_result:
-    required: false
-    default: ""
-  fast_outcome:
-    required: false
-    default: ""
-  deep_outcome:
-    required: false
-    default: ""
-  security_outcome:
-    required: false
-    default: ""
-  recovery:
-    required: false
-    default: "false"
-  estimated_cost_usd:
-    required: false
-    default: ""
-  diff_lines:
-    required: false
-    default: ""
-  review_files:
-    required: false
-    default: ""
-  security_files:
-    required: false
-    default: ""
-  started_at:
-    required: false
-    default: ""
-
+  dd_api_key: { required: false, default: "" }
+  dd_site: { required: false, default: "datadoghq.com" }
+  repo: { required: false, default: "" }
+  pr_number: { required: false, default: "" }
+  risk_tier: { required: false, default: "" }
+  route: { required: false, default: "" }
+  complexity: { required: false, default: "" }
+  model: { required: false, default: "" }
+  event_name: { required: false, default: "" }
+  gate_state: { required: false, default: "" }
+  job_result: { required: false, default: "" }
+  fast_outcome: { required: false, default: "" }
+  deep_outcome: { required: false, default: "" }
+  security_outcome: { required: false, default: "" }
+  recovery: { required: false, default: "false" }
+  estimated_cost_usd: { required: false, default: "" }
+  diff_lines: { required: false, default: "" }
+  review_files: { required: false, default: "" }
+  security_files: { required: false, default: "" }
+  started_at: { required: false, default: "" }
 runs:
   using: composite
   steps:
