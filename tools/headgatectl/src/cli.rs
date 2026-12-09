@@ -4,6 +4,7 @@ use std::path::PathBuf;
 #[derive(Debug, Parser)]
 #[command(
     name = "headgatectl",
+    version,
     about = "Deterministic policy, preflight, budget, and gate CLI for HeadGate code reviews"
 )]
 pub struct Cli {
