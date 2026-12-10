@@ -8,9 +8,9 @@
 
 ## Performance & Codebase Footprint
 
-Benchmarked on 2-core 2.30 GHz Linux (10-run median) against `main` (`32,954` LOC across `161` files excl. `Cargo.lock`):
+Benchmarked on 2-core 2.30 GHz Linux (10-run median) against the pre-consolidation v0 JS/Shell baseline (`32,954` LOC across `161` files excl. `Cargo.lock`):
 
-| Benchmark / Metric | `main` Baseline | Release `headgatectl` | Speedup / Delta |
+| Benchmark / Metric | Pre-Rust Baseline (v0 JS/Shell) | Release `headgatectl` | Speedup / Delta |
 | :--- | :---: | :---: | :---: |
 | Local dry-run review (`headgatectl review --sample --dry-run`) | `844.70 ms` | **`3.34 ms`** (`make demo-review`: `9.75 ms`) | **252.9x faster** |
 | Runtime dependency audit (`headgatectl check-runtime-deps --root .`) | `1,018.20 ms` | **`3.61 ms`** (`make test-guard`: `9.49 ms`) | **282.0x faster** |
